@@ -25,12 +25,14 @@ from __future__ import annotations
 from typing import Callable
 from typing import Sequence
 
+from jax.tree_util import Partial
 from jax.numpy import array
 from jax.numpy import interp
 from jax.lax import cond
 from jax import jit
 
 from jax_sd.interp_spline import InterpolatedUnivariateSpline
+from jax_sd.types import ArrayType
 
 
 def interpolate_data(x, x_data, y_data, cubic=False):
@@ -82,7 +84,7 @@ class TableFunction:
     def make_interpolation_function(self, interpolation_kind):
         """Set .interpolate method according to interpolation_kind."""
         if interpolation_kind == "linear":
-            self.interpolate = partial(
+            self.interpolate = Partial(
                 interp,
                 xp=self.input_data,
                 fp=self.output_data,
