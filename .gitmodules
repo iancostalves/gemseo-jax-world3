@@ -2,3 +2,7 @@
 	path = gemseo-jax
 	url = https://forge-is.pf.irt-saintexupery.com/mdo/gemseo-jax.git
 	branch = develop
+[submodule "gemseo_jax"]
+	path = gemseo_jax
+	url = https://forge-is.pf.irt-saintexupery.com/mdo/gemseo-jax.git
+	branch = develop
