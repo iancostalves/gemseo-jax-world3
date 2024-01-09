@@ -27,23 +27,19 @@ from typing import Sequence
 
 from jax.numpy import array
 from jax.numpy import interp
-from gemseo_world3.compatibility import jit
-from  import InterpolatedUnivariateSpline
+from jax.lax import cond
+from jax import jit
+from .interp_spline import InterpolatedUnivariateSpline
+
 
 def interpolate_data(x, x_data, y_data, cubic=False):
     """Cubic or linear interpolation function with JAX."""
+    return cond(
+        cubic,
+        InterpolatedUnivariateSpline(x_data, y_data)(x),
+        interp(x, x_data, y_data)
+    )
 
-    if interpolation_kind == "linear":
-        self.interpolate = partial(
-            interp,
-            xp=self.input_data,
-            fp=self.output_data,
-        )
-
-    elif interpolation_kind in ["spline", "cubic"]:
-        self.interpolate = InterpolatedUnivariateSpline(
-            x=self.input_data, y=self.output_data, k=3
-        )
 
 class TableFunction:
     """TableFunction class."""

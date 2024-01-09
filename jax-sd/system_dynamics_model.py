@@ -43,6 +43,7 @@ from typing import Callable
 from typing import Sequence
 from typing import Union
 
+from gemseo import create_mda
 from gemseo.core.coupling_structure import MDOCouplingStructure
 from gemseo.disciplines.auto_py import AutoPyDiscipline
 from gemseo.problems.scalable.linear.disciplines_generator import (
@@ -59,11 +60,12 @@ from jax.tree_util import Partial
 from numpy import ndarray
 from numpy import array as np_array
 
+from gemseo_jax.auto_jax_discipline import AutoJAXDiscipline
+from gemseo_jax.jax_chain import JAXChain
+from gemseo_jax.jax_discipline import InputDataType
+from gemseo_jax.jax_discipline import JAXDiscipline
 from .delay import Delay
 from .table_function import TableFunction
-
-DataType = Union[float, Sequence[float], ndarray, Array]
-ArrayType = Union[ndarray, Array]
 
 
 def merge_systems(systems: list[SystemDynamicsModel]):
@@ -144,9 +146,9 @@ def merge_systems(systems: list[SystemDynamicsModel]):
 class SystemDynamicsModel:
     """System Dynamics model."""
 
-    rates_suffix: str = "_rate"
+    _rates_suffix: str = "_rate"
 
-    delays_suffix: str = "_delay"
+    _delays_suffix: str = "_delay"
 
     states: list[str]
 
@@ -164,7 +166,7 @@ class SystemDynamicsModel:
 
     state_indexes: dict[str: ndarray]
 
-    static_inputs: dict[str: Any]
+    chain: JAXChain
 
     def __init__(
         self,
@@ -175,7 +177,6 @@ class SystemDynamicsModel:
         outputs: dict[str:Callable],
         names_to_fullnames: dict[str:str] | None = None,
         state_sizes: dict[str:int] | None = None,
-        # exogenous_timetables: dict[str:TableFunction] | None = None,
     ):
         """Initialize SystemDynamicsModel object."""
         self.states = []
@@ -236,7 +237,7 @@ class SystemDynamicsModel:
                 ] = f"({delays[var].input_name}) {delays[var].order}-order delay"
 
         # Assert state rates are in outputs ...
-        in_out = [f"{s}{self.rates_suffix}" for s in states]
+        in_out = [f"{s}{self._rates_suffix}" for s in states]
         for var in in_out:
             if var not in outputs:
                 raise RuntimeError(f"{var} must be added to system outputs.")
@@ -250,7 +251,7 @@ class SystemDynamicsModel:
         # (except exogenous and state rates)
         in_names = states + constants + list(outputs.keys())
         for var in in_names:
-            if var.removesuffix(self.rates_suffix) not in states:
+            if var.removesuffix(self._rates_suffix) not in states:
                 # No need to check for state_rate's
                 if var not in names_to_fullnames:
                     raise RuntimeError(f"{var} is missing its fullname")
@@ -258,7 +259,7 @@ class SystemDynamicsModel:
         # Add rates to names to fullnames
         self.names_to_fullnames.update(
             **{
-                f"{var}{self.rates_suffix}": f"d/dt ({names_to_fullnames[var]})"
+                f"{var}{self._rates_suffix}": f"d/dt ({names_to_fullnames[var]})"
                 for var in states
             }
         )
@@ -277,190 +278,95 @@ class SystemDynamicsModel:
         """Get order of the system."""
         return self.state_indexes[self.states[-1]][-1] + 1
 
-    def add_static_inputs(self, static_inputs: dict[str: Any]):
-        """Add static inputs to be fixed in the output computation."""
-        self.static_inputs.update(**static_inputs)
-
-    def make_output_sequence(self):
-        """Set output computation sequence."""
-
-        coupling_structure = MDOCouplingStructure(
-            self.get_outputs_as_disciplines(False, False)
-        )
-        # print(coupling_structure.all_couplings)
-        # if len(coupling_structure.all_couplings) != 0:
-        #     raise RuntimeError("Coupling detected within the System RHS function.")
-        sequence = coupling_structure.sequence
-        self.output_sequence = [
-            [tup[0].name for tup in tup_list] for tup_list in sequence
-        ]
-
-    def set_simulation_inputs(self, input_data: dict[str: DataType]):
-
-
-    # def set_initial_state(self, states_initial):
-    #     """Set initial states."""
-    #     # Assert initial state has all states and correct lengths
-    #     for s in self.states:
-    #         if s not in states_initial:
-    #             raise RuntimeError(f"{s} is a state and must be in initial state")
-    #         if len(states_initial[s]) != len(self.state_indexes[s]):
-    #             raise RuntimeError(f"{s} initial state has wrong size")
-    #     self.initial_state = states_initial
-    #
-    # def set_exogenous_timetables(self, exogenous_timetables):
-    #     """Set exogenous inputs as TableFunctions of time."""
-    #     if any([e not in exogenous_timetables for e in self.exogenous]):
-    #         raise RuntimeError("Exogenous variable missing timetable.")
-    #     self.exogenous_timetables = exogenous_timetables
-
-    def get_outputs_as_disciplines(
-        self, discipline_fullnames=True, add_dummy_time_integration=True
-    ):
-        """Get list of all outputs as MDODiscipline's."""
-        disciplines = []
-        disciplines.extend(
-            [
-                AutoPyDiscipline(
-                    py_func=jit(func),
-                    py_jac=jit(jacfwd(func)),
-                    name=self.names_to_fullnames[out] if discipline_fullnames else out,
-                )
-                for out, func in self.outputs.items()
-            ]
-        )
-        if add_dummy_time_integration:
-            disciplines.extend(
-                create_disciplines_from_desc(
-                    [
-                        (
-                            "STATES",
-                            ["state rates"],
-                            [s for s in self.states],
-                        ),
-                        (
-                            "STATE RATES",
-                            [f"{s}{self.rates_suffix}" for s in self.states],
-                            ["states"],
-                        ),
-                    ]
-                )
-            )
-        return disciplines
-
-    def get_partials_as_disciplines(self, discipline_fullnames=True):
-        """Get list of all outputs as MDODiscipline's."""
+    def make_output_chain(self, static_inputs: dict[str: Any]):
+        """Make JaxChain."""
         disciplines = [
-            AutoPyDiscipline(
-                py_func=jit(func),
-                py_jac=jit(jacfwd(func)),
-                name=self.names_to_fullnames[out] if discipline_fullnames else out,
-            )
-            for out, func in self.partial_functions.items()
+            AutoJAXDiscipline(func, static_args=static_inputs, name=out)
+            for out, func in self.outputs.items()
         ]
 
-        return disciplines
+        self.chain = JAXChain(disciplines)
 
-    def make_output_sequence(self):
-        """Set output computation sequence."""
-        coupling_structure = MDOCouplingStructure(
-            self.get_outputs_as_disciplines(False, False)
-        )
-        # print(coupling_structure.all_couplings)
-        # if len(coupling_structure.all_couplings) != 0:
-        #     raise RuntimeError("Coupling detected within the System RHS function.")
-        sequence = coupling_structure.sequence
-        self.output_sequence = [
-            [tup[0].name for tup in tup_list] for tup_list in sequence
+    def first_step_delays(self, initial_state: dict[str, ArrayType]):
+        """Solve first step MDA to find initial state for delay variables."""
+        # In a SD simulation, delays are treated as N-dimensional states, so in each
+        # step they are computed from time-integration solver and their rates are
+        # calculated and sent back to solver.
+        # But in the first time-step there is no information on initial state for these
+        # variables, the standard SD practice is to assume delays are equal to their
+        # respective inputs, but this means that the system state (inputs at each step)
+        # is dependent on output values at same step.
+        # In order to correctly account for this dependence we solve the MDA at this
+        # first step (instead of just making some ad-hoc iterations before
+        # time-integration begins)
+        disciplines = [
+            AutoJAXDiscipline(func, name=out)
+            for out, func in self.outputs.items()
+            if out not in [f"{state}{self._rates_suffix}" for state in self.states]
+            # no need to compute rates
         ]
 
-    def make_partial_functions(self):
-        """Set outputs as partial functions fixing static args."""
-        partial_functions = {}
-        for out, func in self.outputs.items():
-            # Fix all static args: table functions, delays, constants
-            func_static_args = {}
-            if out in self.table_functions:
-                func_static_args[f"{out}_table"] = self.table_functions[out]
-            elif out.removesuffix(self.rates_suffix) in self.delays:
-                func_static_args[
-                    f"{out.removesuffix(self.rates_suffix)}_obj"
-                ] = self.delays[out.removesuffix(self.rates_suffix)]
-            func_static_args.update(
-                {
-                    c: self.constants[c]
-                    for c in self.constants
-                    if c in getfullargspec(func)[0]
-                }
-            )
-            # Make partial with static args fixed
-            partial_functions[out] = partial(func, **func_static_args)
-        self.partial_functions = partial_functions
+        for delay, delay_obj in self.delays.items():
+            # a function that returns delay output with same value as input
+            def no_delay_function(input_data: InputDataType) -> InputDataType:
+                return {delay_obj.output_name: input_data[delay_obj.input_name]}
+            disciplines.append(JAXDiscipline(
+                no_delay_function,
+                [delay_obj.input_name],
+                [delay_obj.output_name],
+                {delay_obj.input_name: 0.0}
+            ))
 
-    def rhs_as_array(
-        self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
-    ):
-        """Right-hand side function."""
-        if exogenous is None:
-            exogenous = [
-                tt.interpolate(time) for tt in self.exogenous_timetables.values()
-            ]
+        mda = create_mda("MDANewtonRaphson", disciplines, relax_factor=0.99)
+        res = mda.execute()
 
-        # Unpack states and exogenous and pack into input_data dict
-        input_data = {"time": time}
-        input_data.update({s: state[self.state_indexes[s]] for s in self.states})
-        input_data.update(
-            {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
-        )
+        return res[delay for delay in self.delays.keys()]
 
-        # Compute
-        values = self._compute_all(input_data)
 
-        # Pack state-rates
-        state_rate = concatenate(
-            [atleast_1d(values[f"{s}{self.rates_suffix}"]) for s in self.states]
-        )
-        return state_rate  # , values
+    # def simulation(self, ):
 
-    def rhs_values(
-        self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
-    ):
-        """Right-hand side function."""
-        if exogenous is None:
-            exogenous = [
-                tt.interpolate(time) for tt in self.exogenous_timetables.values()
-            ]
-
-        # Unpack states and exogenous and pack into input_data dict
-        input_data = {"time": time}
-        input_data.update({s: state[self.state_indexes[s]] for s in self.states})
-        input_data.update(
-            {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
-        )
-
-        # Compute
-        values = self._compute_all(input_data)
-
-        return values
-
-    # def solve(self, ):
-
-    def _compute_all(self, input_data: dict[str:ArrayType]):
-        """Right-hand side function."""
-        values = input_data
-        # Compute outputs according to .output_sequence
-        for outs in self.output_sequence:
-            for out in outs:
-                values[out] = self.partial_functions[out](
-                    **{
-                        v: values[v]
-                        for v in values
-                        if v in getfullargspec(self.outputs[out])[0]
-                    }
-                )
-
-        return values
-
-    def euler_solve(self, time, y0):
-        """Solve Euler."""
-        curr_state = y0
+    # def rhs_as_array(
+    #     self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
+    # ):
+    #     """Right-hand side function."""
+    #     if exogenous is None:
+    #         exogenous = [
+    #             tt.interpolate(time) for tt in self.exogenous_timetables.values()
+    #         ]
+    #
+    #     # Unpack states and exogenous and pack into input_data dict
+    #     input_data = {"time": time}
+    #     input_data.update({s: state[self.state_indexes[s]] for s in self.states})
+    #     input_data.update(
+    #         {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
+    #     )
+    #
+    #     # Compute
+    #     values = self._compute_all(input_data)
+    #
+    #     # Pack state-rates
+    #     state_rate = concatenate(
+    #         [atleast_1d(values[f"{s}{self._rates_suffix}"]) for s in self.states]
+    #     )
+    #     return state_rate  # , values
+    #
+    # def rhs_values(
+    #     self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
+    # ):
+    #     """Right-hand side function."""
+    #     if exogenous is None:
+    #         exogenous = [
+    #             tt.interpolate(time) for tt in self.exogenous_timetables.values()
+    #         ]
+    #
+    #     # Unpack states and exogenous and pack into input_data dict
+    #     input_data = {"time": time}
+    #     input_data.update({s: state[self.state_indexes[s]] for s in self.states})
+    #     input_data.update(
+    #         {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
+    #     )
+    #
+    #     # Compute
+    #     values = self._compute_all(input_data)
+    #
+    #     return values
