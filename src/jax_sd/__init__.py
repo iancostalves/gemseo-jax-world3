@@ -21,12 +21,3 @@
 #    OTHER AUTHORS   - MACROSCOPIC CHANGES
 """jax_sd: a package for running System Dynamics models with gemseo-jax plugin."""
 from __future__ import annotations
-
-from typing import Sequence
-from typing import Union
-
-from jax import Array
-from numpy import ndarray
-
-DataType = Union[float, Sequence[float], ndarray, Array]
-ArrayType = Union[ndarray, Array]

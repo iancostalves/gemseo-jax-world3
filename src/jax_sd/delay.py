@@ -61,7 +61,8 @@ from __future__ import annotations
 
 from typing import Callable
 
-from jax_sd import ArrayType
+from jax_sd.types import ArrayType
+
 from jax import jit
 from jax.tree_util import Partial
 
@@ -128,7 +129,7 @@ class Delay:
         self.state_space_a_matrix = eye(order, k=-1) - eye(order)
         self.state_space_b_matrix = eye(order, M=1)
         self.rhs = jit(
-            partial(
+            Partial(
                 state_space_rhs,
                 state_space_a=self.state_space_a_matrix,
                 state_space_b=self.state_space_b_matrix,
