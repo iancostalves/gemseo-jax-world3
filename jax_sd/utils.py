@@ -22,9 +22,9 @@
 """Useful functionalities when dealing with SystemDynamics."""
 from __future__ import annotations
 
-from gemseo_world3.compatibility import divide
-from gemseo_world3.compatibility import exp
-from gemseo_world3.compatibility import where
+from jax.numpy import divide
+from jax.numpy import exp
+from jax.numpy import where
 
 
 def sigmoid_function(x):

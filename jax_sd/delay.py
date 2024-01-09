@@ -61,14 +61,15 @@ from __future__ import annotations
 
 from typing import Callable
 
-from gemseo_world3.compatibility import ArrayType
-from gemseo_world3.compatibility import atleast_2d
-from gemseo_world3.compatibility import eye
-from gemseo_world3.compatibility import jit
-from gemseo_world3.compatibility import matmul
-from gemseo_world3.compatibility import partial
-from gemseo_world3.compatibility import reshape
-from gemseo_world3.compatibility import transpose
+from jax_sd import ArrayType
+from jax import jit
+from jax.tree_util import Partial
+
+from jax.numpy import atleast_2d
+from jax.numpy import eye
+from jax.numpy import matmul
+from jax.numpy import reshape
+from jax.numpy import transpose
 
 
 def delay_1_rhs(delay_state, input_value, time_constant):

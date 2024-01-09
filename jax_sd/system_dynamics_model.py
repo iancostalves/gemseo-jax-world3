@@ -64,8 +64,9 @@ from gemseo_jax.auto_jax_discipline import AutoJAXDiscipline
 from gemseo_jax.jax_chain import JAXChain
 from gemseo_jax.jax_discipline import InputDataType
 from gemseo_jax.jax_discipline import JAXDiscipline
-from .delay import Delay
-from .table_function import TableFunction
+
+from jax_sd.delay import Delay
+from jax_sd.table_function import TableFunction
 
 
 def merge_systems(systems: list[SystemDynamicsModel]):
@@ -318,37 +319,34 @@ class SystemDynamicsModel:
             ))
 
         mda = create_mda("MDANewtonRaphson", disciplines, relax_factor=0.99)
-        res = mda.execute()
+        res = mda.execute(input_data=initial_state)
 
-        return res[delay for delay in self.delays.keys()]
+        return res
 
+    def rhs_as_array(
+        self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
+    ):
+        """Right-hand side function."""
+        if exogenous is None:
+            exogenous = [
+                tt.interpolate(time) for tt in self.exogenous_timetables.values()
+            ]
 
-    # def simulation(self, ):
+        # Unpack states and exogenous and pack into input_data dict
+        input_data = {"time": time}
+        input_data.update({s: state[self.state_indexes[s]] for s in self.states})
+        input_data.update(
+            {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
+        )
 
-    # def rhs_as_array(
-    #     self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
-    # ):
-    #     """Right-hand side function."""
-    #     if exogenous is None:
-    #         exogenous = [
-    #             tt.interpolate(time) for tt in self.exogenous_timetables.values()
-    #         ]
-    #
-    #     # Unpack states and exogenous and pack into input_data dict
-    #     input_data = {"time": time}
-    #     input_data.update({s: state[self.state_indexes[s]] for s in self.states})
-    #     input_data.update(
-    #         {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
-    #     )
-    #
-    #     # Compute
-    #     values = self._compute_all(input_data)
-    #
-    #     # Pack state-rates
-    #     state_rate = concatenate(
-    #         [atleast_1d(values[f"{s}{self._rates_suffix}"]) for s in self.states]
-    #     )
-    #     return state_rate  # , values
+        # Compute
+        values = self._compute_all(input_data)
+
+        # Pack state-rates
+        state_rate = concatenate(
+            [atleast_1d(values[f"{s}{self._rates_suffix}"]) for s in self.states]
+        )
+        return state_rate  # , values
     #
     # def rhs_values(
     #     self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None

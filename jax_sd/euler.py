@@ -9,8 +9,8 @@ from jax.numpy import arange
 from jax.numpy import array
 from jax.numpy import empty
 
-from gemseo_world3.ode.system_dynamics.system_dynamics_model import ArrayType
-from gemseo_world3.ode.system_dynamics.system_dynamics_model import SystemDynamicsModel
+from jax_sd import ArrayType
+from jax_sd import SystemDynamicsModel
 
 
 class EulerSolver:
