@@ -19,7 +19,7 @@
 #        :author:   Ian Costa-Alves
 #                   Francois Gallard
 #    OTHER AUTHORS   - MACROSCOPIC CHANGES
-"""jax-sd: a package for running System Dynamics models with gemseo-jax plugin."""
+"""jax_sd: a package for running System Dynamics models with gemseo-jax plugin."""
 from __future__ import annotations
 
 from typing import Sequence
