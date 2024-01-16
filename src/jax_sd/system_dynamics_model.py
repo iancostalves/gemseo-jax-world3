@@ -67,6 +67,7 @@ from gemseo_jax.jax_discipline import JAXDiscipline
 
 from jax_sd.delay import Delay
 from jax_sd.table_function import TableFunction
+from jax_sd.types import ArrayType
 
 
 def merge_systems(systems: list[SystemDynamicsModel]):
@@ -282,13 +283,17 @@ class SystemDynamicsModel:
     def make_output_chain(self, static_inputs: dict[str: Any]):
         """Make JaxChain."""
         disciplines = [
-            AutoJAXDiscipline(func, static_args=static_inputs, name=out)
+            AutoJAXDiscipline(func, static_input_data=static_inputs, name=out)
             for out, func in self.outputs.items()
         ]
 
         self.chain = JAXChain(disciplines)
 
-    def first_step_delays(self, initial_state: dict[str, ArrayType]):
+    def first_step_delays(
+        self,
+        initial_state: dict[str, ArrayType],
+        delay_initial_guess: dict[str, ArrayType]
+    ):
         """Solve first step MDA to find initial state for delay variables."""
         # In a SD simulation, delays are treated as N-dimensional states, so in each
         # step they are computed from time-integration solver and their rates are
@@ -300,15 +305,16 @@ class SystemDynamicsModel:
         # In order to correctly account for this dependence we solve the MDA at this
         # first step (instead of just making some ad-hoc iterations before
         # time-integration begins)
-        disciplines = [
+        disciplines = []
+        disciplines.extend([
             AutoJAXDiscipline(func, name=out)
             for out, func in self.outputs.items()
-            if out not in [f"{state}{self._rates_suffix}" for state in self.states]
             # no need to compute rates
-        ]
+            if out not in [f"{state}{self._rates_suffix}" for state in self.states]
+        ])
 
         for delay, delay_obj in self.delays.items():
-            # a function that returns delay output with same value as input
+            # add function that returns delay output with same value as input
             def no_delay_function(input_data: InputDataType) -> InputDataType:
                 return {delay_obj.output_name: input_data[delay_obj.input_name]}
             disciplines.append(JAXDiscipline(
@@ -319,28 +325,22 @@ class SystemDynamicsModel:
             ))
 
         mda = create_mda("MDANewtonRaphson", disciplines, relax_factor=0.99)
-        res = mda.execute(input_data=initial_state)
+        res = mda.execute(input_data={**initial_state, **delay_initial_guess})
 
         return res
 
     def rhs_as_array(
-        self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
+        self, time: ArrayType, state: ArrayType, exogenous: ArrayType
     ):
         """Right-hand side function."""
-        if exogenous is None:
-            exogenous = [
-                tt.interpolate(time) for tt in self.exogenous_timetables.values()
-            ]
-
-        # Unpack states and exogenous and pack into input_data dict
+        # Pack states and exogenous and pack into input_data dict
         input_data = {"time": time}
         input_data.update({s: state[self.state_indexes[s]] for s in self.states})
-        input_data.update(
-            {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
-        )
+        input_data.update({e: exogenous[i] for i, e in enumerate(self.exogenous)})
 
         # Compute
-        values = self._compute_all(input_data)
+        values = self.chain.compute_all(input_data)
+        # dependant on constants
 
         # Pack state-rates
         state_rate = concatenate(
