@@ -2,6 +2,8 @@
 from gemseo import generate_coupling_graph
 from gemseo.algos.ode.ode_problem import ODEProblem
 from gemseo.algos.ode.ode_solvers_factory import ODESolversFactory
+from jax.numpy import append
+from jax.numpy import arange
 from jax.numpy import array
 from jax import jacfwd
 from jax import jit
@@ -12,6 +14,7 @@ from matplotlib.pyplot import subplots
 from jax_sd.delay import Delay
 from jax_sd.system_dynamics_model import SystemDynamicsModel
 from jax_sd.table_function import TableFunction
+from jax_sd.utils import sigmoid_function
 
 
 def compute_t(e, t_table):
@@ -20,15 +23,15 @@ def compute_t(e, t_table):
     return t
 
 
-def compute_s_rate(t, d, c):
+def compute_s_rate(t, d, c=2.0):
     """Compute function s_rate variable."""
     s_rate = c * (t - d)
     return s_rate
 
 
-def compute_s_delay_rate(s_delay, s, dtc, delay_obj):
+def compute_s_delay_rate(s_delay, s, s_delay_obj, dtc=2.0):
     """Compute function s_delay_rate variable."""
-    s_delay_rate = delay_obj.rhs_as_array(s_delay, s, dtc)
+    s_delay_rate = s_delay_obj.rhs(s_delay, s, dtc)
     return s_delay_rate
 
 
@@ -38,22 +41,14 @@ def compute_d_array(s_delay):
     return d
 
 
-class DummyArrayDelayModel(SystemDynamicsModel):
+class DummyModel(SystemDynamicsModel):
     """Dummy SystemDynamicsModel."""
 
     def __init__(self):
         """Init."""
         states = ["s", "s_delay"]
-        constants = {"c": 2.0, "dtc": 2.0}
+        constants = ["c", "dtc"]
         exogenous = ["e"]
-        tables = {
-            "t": TableFunction(
-                input_data=array([0.0, 1.0]),
-                output_data=array([0.0, 0.5]),
-                input_name="e",
-                output_name="t",
-            )
-        }
         delays = {"s_delay": Delay(order=2, input_name="s", output_name="d")}
         outputs = {
             "s_delay_rate": compute_s_delay_rate,
@@ -70,55 +65,69 @@ class DummyArrayDelayModel(SystemDynamicsModel):
             "t": "table",
             "d": "delay",
         }
-        exogenous_timetables = {"e": sigmoid_timetable()}
-        initial_state = {"s": array([0.0]), "s_delay": array([0.0, 0.0])}
 
         super().__init__(
             states,
             constants,
             exogenous,
-            tables,
             delays,
             outputs,
-            initial_state,
             names,
-            exogenous_timetables,
         )
 
-def main():
-    model = DummyArrayDelayModel()
-    ode = ODEProblem(
-        func=jit(model.rhs_as_array),
-        jac=jit(jacfwd(model.rhs_as_array)),
-        initial_state=array([0.0, 0.0, 0.0]),
-        initial_time=0.0,
-        final_time=10.0,
-        time_vector=linspace(0.0, 10.0, 101),
-    )
-    ODESolversFactory().execute(problem=ode, algo_name="RK45", first_step=0.5)
 
+def main():
+    time_initial = 0.0
+    time_final = 10.0
+    time_step = 0.5
+
+    # Initialize model
+    model = DummyModel()
+
+    # Set table and constants as static inputs and make output chain
+    table = TableFunction(
+        input_data=array([0.0, 1.0]),
+        output_data=array([0.0, 0.5]),
+        input_name="e",
+        output_name="t",
+    )
+    model.make_output_chain({"dtc": 2.0, "c": 2.0, "t_table": table})
+
+    # Generate array of exogenous inputs
+    def sigmoid_array():
+        # time array has to contain time_final, so we make arrange and then append to it
+        time = append(arange(time_initial, time_final, time_step), time_final)
+        time_switch = 0.5 * time_final
+        y = sigmoid_function(time - time_switch)
+        return y
+
+    # Run simulation and store results
+    results = model.run_simulation(
+        time_initial=time_initial,
+        time_final=time_final,
+        time_step=time_step,
+        initial_state={"s": array(0.0), "s_delay": array([0.0, 0.0])},
+        exogenous_array=sigmoid_array(),
+    )
+
+    print(results)
     fig, ax = subplots()
     ax.plot(
-        ode.time_vector,
-        ode.result.state_vector[0],
+        results["time"],
+        results["s"],
         label="state",
     )
     ax.plot(
-        ode.time_vector,
-        ode.result.state_vector[1],
-        label="state delay[0]",
-    )
-    ax.plot(
-        ode.time_vector,
-        ode.result.state_vector[2],
-        label="state delay[1]",
+        results["time"],
+        results["s_delay"],
+        label="state delay",
     )
     ax.legend(loc="upper left")
-    savefig("./dummy_sd_array_delay.png")
+    savefig("./dummy_system_states.png")
 
-    generate_coupling_graph(
-        model.get_outputs_as_disciplines(), "dummy_sd_array_delay_coupling_graph.png"
-    )
+    # generate_coupling_graph(
+    #     model.chain(), "dummy_system_coupling_graph.png"
+    # )
 
 
 if __name__ == "__main__":
