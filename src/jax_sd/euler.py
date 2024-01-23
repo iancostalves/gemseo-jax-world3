@@ -9,6 +9,7 @@ from typing import Callable
 from jax.numpy import append
 from jax.numpy import arange
 from jax.numpy import array
+from jax.numpy import atleast_1d
 from jax.numpy import empty
 
 from jax_sd.types import ArrayType
@@ -28,7 +29,6 @@ class EulerSolver:
     time_step: float
 
     def __init__(self, rhs_function, time_initial, time_final, time_step):
-        # division entiere et recalc good time-step
         self.rhs_function = rhs_function
         self.time_initial = time_initial
         self.time_final = time_final
@@ -42,7 +42,7 @@ class EulerSolver:
         )  # append time_final because arrange does not contain it
 
     def step(self, time, state, exogenous):
-        state_rate = self.rhs_function(time, state, exogenous)
+        state_rate = self.rhs_function(time, state, atleast_1d(exogenous))
         next_state = state + self.time_step * state_rate
         return next_state
 

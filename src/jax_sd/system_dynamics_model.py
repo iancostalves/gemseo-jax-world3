@@ -43,19 +43,23 @@ from typing import Callable
 from typing import Sequence
 from typing import Union
 
+from gemseo import MDODiscipline
 from gemseo import create_mda
 from gemseo.core.coupling_structure import MDOCouplingStructure
 from gemseo.disciplines.auto_py import AutoPyDiscipline
+from gemseo.mda.newton_raphson import MDANewtonRaphson
 from gemseo.problems.scalable.linear.disciplines_generator import (
     create_disciplines_from_desc,
 )
 from jax import Array
 from jax import jacfwd
 from jax import jit
+from jax import vmap
 from jax.numpy import array
 from jax.numpy import atleast_1d
 from jax.numpy import atleast_2d
 from jax.numpy import concatenate
+from jax.numpy import ones
 from jax.tree_util import Partial
 from numpy import ndarray
 from numpy import array as np_array
@@ -66,6 +70,7 @@ from gemseo_jax.jax_discipline import InputDataType
 from gemseo_jax.jax_discipline import JAXDiscipline
 
 from jax_sd.delay import Delay
+from jax_sd.euler import EulerSolver
 from jax_sd.table_function import TableFunction
 from jax_sd.types import ArrayType
 
@@ -209,7 +214,7 @@ class SystemDynamicsModel:
             }
 
         self.make_state_indexes()
-        self.static_inputs = {f"{d}_obj": obj for d, obj in self.delays.items()}
+        # self.static_inputs = {f"{d}_obj": obj for d, obj in self.delays.items()}
         # only delay objects are pre-set as static
 
         # self.make_partial_functions()
@@ -230,6 +235,7 @@ class SystemDynamicsModel:
         self.constants = constants
         self.exogenous = exogenous
         self.states = states
+        self.delays = delays
 
         for var in delays.keys():
             if var not in states:
@@ -280,8 +286,13 @@ class SystemDynamicsModel:
         """Get order of the system."""
         return self.state_indexes[self.states[-1]][-1] + 1
 
-    def make_output_chain(self, static_inputs: dict[str: Any]):
+    def make_output_chain(self, static_inputs: dict[str: Any] | None = None):
         """Make JaxChain."""
+        if static_inputs is None:
+            static_inputs = {}
+        static_inputs = {
+            **static_inputs, **{f"{d}_obj": obj for d, obj in self.delays.items()}
+        }
         disciplines = [
             AutoJAXDiscipline(func, static_input_data=static_inputs, name=out)
             for out, func in self.outputs.items()
@@ -295,7 +306,7 @@ class SystemDynamicsModel:
         delay_initial_guess: dict[str, ArrayType]
     ):
         """Solve first step MDA to find initial state for delay variables."""
-        # In a SD simulation, delays are treated as N-dimensional states, so in each
+        # In an SD simulation, delays are treated as N-dimensional states, so in each
         # step they are computed from time-integration solver and their rates are
         # calculated and sent back to solver.
         # But in the first time-step there is no information on initial state for these
@@ -324,15 +335,40 @@ class SystemDynamicsModel:
                 {delay_obj.input_name: 0.0}
             ))
 
-        mda = create_mda("MDANewtonRaphson", disciplines, relax_factor=0.99)
+        mda = MDANewtonRaphson(disciplines, max_mda_iter=30, relax_factor=0.99, grammar_type=MDODiscipline.GrammarType.SIMPLE)
+        # todo: make few gauss-seidel iters then newton raphson
         res = mda.execute(input_data={**initial_state, **delay_initial_guess})
 
         return res
 
-    def rhs_as_array(
+    def run_simulation(
+        self, time_initial, time_final, time_step, initial_state, exogenous_array
+    ):
+        # todo: check if exogenous array has correct length
+        solver = EulerSolver(self.rhs_as_array, time_initial, time_final, time_step)
+        if any([delay not in initial_state.keys() for delay in self.delays.keys()]):
+            res = self.first_step_delays(
+                initial_state,
+                {delay: array([0.0]) for delay in self.delays.keys()},
+            )
+            initial_state = {
+                **initial_state, **{
+                    res[delay] * ones(delay.order) for delay in self.delays.keys()
+                }
+            }
+
+        initial_state_concat = concatenate(
+            [atleast_1d(initial_state[s]) for s in self.states]
+        )
+        states = solver.solve_ivp(initial_state_concat, exogenous_array)
+        results = vmap(self.compute_timestep)(
+            solver.time_vector, states, atleast_2d(exogenous_array).T
+        )
+        return results
+
+    def compute_timestep(
         self, time: ArrayType, state: ArrayType, exogenous: ArrayType
     ):
-        """Right-hand side function."""
         # Pack states and exogenous and pack into input_data dict
         input_data = {"time": time}
         input_data.update({s: state[self.state_indexes[s]] for s in self.states})
@@ -340,31 +376,14 @@ class SystemDynamicsModel:
 
         # Compute
         values = self.chain.compute_all(input_data)
-        # dependant on constants
+        return {**input_data, **values}
 
-        # Pack state-rates
+    def rhs_as_array(
+        self, time: ArrayType, state: ArrayType, exogenous: ArrayType
+    ):
+        """Right-hand side function."""
+        values = self.compute_timestep(time, state, atleast_1d(exogenous))
         state_rate = concatenate(
             [atleast_1d(values[f"{s}{self._rates_suffix}"]) for s in self.states]
         )
         return state_rate  # , values
-    #
-    # def rhs_values(
-    #     self, time: ArrayType, state: ArrayType, exogenous: ArrayType | None = None
-    # ):
-    #     """Right-hand side function."""
-    #     if exogenous is None:
-    #         exogenous = [
-    #             tt.interpolate(time) for tt in self.exogenous_timetables.values()
-    #         ]
-    #
-    #     # Unpack states and exogenous and pack into input_data dict
-    #     input_data = {"time": time}
-    #     input_data.update({s: state[self.state_indexes[s]] for s in self.states})
-    #     input_data.update(
-    #         {e: exogenous[i] for i, e in enumerate(self.exogenous_timetables.keys())}
-    #     )
-    #
-    #     # Compute
-    #     values = self._compute_all(input_data)
-    #
-    #     return values
