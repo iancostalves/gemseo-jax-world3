@@ -45,6 +45,7 @@ from typing import Union
 
 from gemseo import MDODiscipline
 from gemseo import create_mda
+from gemseo import generate_coupling_graph
 from gemseo.core.coupling_structure import MDOCouplingStructure
 from gemseo.disciplines.auto_py import AutoPyDiscipline
 from gemseo.mda.newton_raphson import MDANewtonRaphson
@@ -286,7 +287,11 @@ class SystemDynamicsModel:
         """Get order of the system."""
         return self.state_indexes[self.states[-1]][-1] + 1
 
-    def make_output_chain(self, static_inputs: dict[str: Any] | None = None):
+    def make_output_chain(
+        self,
+        static_inputs: dict[str: Any] | None = None,
+        plot_coupling_graph: bool = False,
+    ):
         """Make JaxChain."""
         if static_inputs is None:
             static_inputs = {}
@@ -299,6 +304,29 @@ class SystemDynamicsModel:
         ]
 
         self.chain = JAXChain(disciplines)
+
+        if plot_coupling_graph:
+            disciplines_to_plot = create_disciplines_from_desc([
+                (
+                    "ODE SOLVER",
+                    ["d(states)/dt"],
+                    ["states"],
+                ),
+                (
+                    "STATES",
+                    ["states"],
+                    [s for s in self.states],
+                ),
+                (
+                    "STATE RATES",
+                    [f"{s}{self._rates_suffix}" for s in self.states],
+                    ["d(states)/dt"],
+                ),
+            ])
+            disciplines_to_plot.extend(disciplines)
+            generate_coupling_graph(
+                disciplines_to_plot, f"{self.__class__.__name__}_coupling_graph.png"
+            )
 
     def first_step_delays(
         self,
@@ -345,7 +373,7 @@ class SystemDynamicsModel:
         self, time_initial, time_final, time_step, initial_state, exogenous_array
     ):
         # todo: check if exogenous array has correct length
-        solver = EulerSolver(self.rhs_as_array, time_initial, time_final, time_step)
+        solver = EulerSolver(jit(self.rhs_as_array), time_initial, time_final, time_step)
         if any([delay not in initial_state.keys() for delay in self.delays.keys()]):
             res = self.first_step_delays(
                 initial_state,

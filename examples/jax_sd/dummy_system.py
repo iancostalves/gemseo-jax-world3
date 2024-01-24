@@ -1,13 +1,9 @@
 """Dummy SystemDynamicsModel."""
 from gemseo import generate_coupling_graph
-from gemseo.algos.ode.ode_problem import ODEProblem
-from gemseo.algos.ode.ode_solvers_factory import ODESolversFactory
+
 from jax.numpy import append
 from jax.numpy import arange
 from jax.numpy import array
-from jax import jacfwd
-from jax import jit
-from jax.numpy import linspace
 from matplotlib.pyplot import savefig
 from matplotlib.pyplot import subplots
 
@@ -79,7 +75,7 @@ class DummyModel(SystemDynamicsModel):
 def main():
     time_initial = 0.0
     time_final = 10.0
-    time_step = 0.5
+    time_step = 0.1
 
     # Initialize model
     model = DummyModel()
@@ -91,7 +87,10 @@ def main():
         input_name="e",
         output_name="t",
     )
-    model.make_output_chain({"dtc": 2.0, "c": 2.0, "t_table": table})
+    model.make_output_chain(
+        static_inputs={"dtc": 2.0, "c": 2.0, "t_table": table},
+        plot_coupling_graph=True,
+    )
 
     # Generate array of exogenous inputs
     def sigmoid_array():
@@ -124,10 +123,6 @@ def main():
     )
     ax.legend(loc="upper left")
     savefig("./dummy_system_states.png")
-
-    # generate_coupling_graph(
-    #     model.chain(), "dummy_system_coupling_graph.png"
-    # )
 
 
 if __name__ == "__main__":
