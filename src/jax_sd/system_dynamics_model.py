@@ -79,44 +79,21 @@ from jax_sd.types import ArrayType
 def merge_systems(systems: list[SystemDynamicsModel]):
     """Merge SystemDynamicsModel objects."""
     states = []
-    constants = {}
+    constants = []
     exogenous = []
-    table_functions = {}
     delays = {}
     outputs = {}
-    initial_state = {}
     names_to_fullnames = {}
-    exogenous_timetables = {}
 
     for sys in systems:
         states.extend([var for var in sys.states if var not in states])
-        constants.update(
-            {
-                var: val
-                for var, val in sys.constants.items()
-                if var not in constants.keys()
-            }
-        )
+        constants.extend([var for var in sys.constants if var not in constants])
         exogenous.extend([var for var in sys.exogenous if var not in exogenous])
-        table_functions.update(
-            {
-                var: val
-                for var, val in sys.table_functions.items()
-                if var not in table_functions.keys()
-            }
-        )
         delays.update(
             {var: val for var, val in sys.delays.items() if var not in delays.keys()}
         )
         outputs.update(
             {var: val for var, val in sys.outputs.items() if var not in outputs.keys()}
-        )
-        initial_state.update(
-            {
-                var: val
-                for var, val in sys.initial_state.items()
-                if var not in initial_state.keys()
-            }
         )
         names_to_fullnames.update(
             {
@@ -125,29 +102,18 @@ def merge_systems(systems: list[SystemDynamicsModel]):
                 if var not in names_to_fullnames.keys()
             }
         )
-        exogenous_timetables.update(
-            {
-                var: val
-                for var, val in sys.exogenous_timetables.items()
-                if var not in exogenous_timetables.keys()
-            }
-        )
 
     true_exogenous = [
         var for var in exogenous if var not in list(outputs.keys()) + states
     ]
-    true_exogenous_tt = {var: exogenous_timetables[var] for var in true_exogenous}
 
     return SystemDynamicsModel(
         states=states,
         constants=constants,
         exogenous=true_exogenous,
-        table_functions=table_functions,
         delays=delays,
         outputs=outputs,
-        initial_state=initial_state,
         names_to_fullnames=names_to_fullnames,
-        exogenous_timetables=true_exogenous_tt,
     )
 
 
@@ -368,6 +334,20 @@ class SystemDynamicsModel:
         res = mda.execute(input_data={**initial_state, **delay_initial_guess})
 
         return res
+
+    # TODO:
+    # def optimize_exogenous(
+    #     self,
+    #     exogenous_to_optimize,
+    #     n_control_points,
+    #     time_initial,
+    #     time_final,
+    #     time_step,
+    #     initial_state,
+    #     non_opt_exogenous_array,
+    # ):
+
+
 
     def run_simulation(
         self, time_initial, time_final, time_step, initial_state, exogenous_array

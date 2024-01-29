@@ -1,18 +1,3 @@
-# Copyright 2021 IRT Saint Exupéry, https://www.irt-saintexupery.com
-#
-# This program is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License version 3 as published by the Free Software Foundation.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
-#
-# You should have received a copy of the GNU Lesser General Public License
-# along with this program; if not, write to the Free Software Foundation,
-# Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
-
 # Copyright 2023 IRT Saint Exupéry
 # Copyright 2023 ISAE-SUPAERO
 #
@@ -37,14 +22,15 @@
 """World3 Agriculture sub-sector."""
 from __future__ import annotations
 
-from gemseo_world3.compatibility import arange
-from gemseo_world3.compatibility import array
-from gemseo_world3.compatibility import divide
-from gemseo_world3.compatibility import maximum
-from gemseo_world3.compatibility import multiply
-from gemseo_world3.ode.system_dynamics.delay import Delay
-from gemseo_world3.ode.system_dynamics.table_function import TableFunction
-from gemseo_world3.ode.world3.sectorworld3 import SectorWorld3
+from jax.numpy import arange
+from jax.numpy import array
+from jax.numpy import divide
+from jax.numpy import maximum
+from jax.numpy import multiply
+
+from jax_sd.delay import Delay
+from jax_sd.table_function import TableFunction
+from jax_sd.system_dynamics_model import SystemDynamicsModel
 
 
 class TableIFPC(TableFunction):
@@ -317,25 +303,25 @@ def compute_lfert_rate(lfr, lfd):
     return lfert_rate
 
 
-def compute_cai_delay_rate(cai_delay, cai, alai, cai_delay_obj):
+def compute_cai_delay_rate(cai_delay, cai, cai_delay_obj, alai=2.0):
     """Compute function cai_delay_rate variable."""
     cai_delay_rate = cai_delay_obj.rhs_as_array(cai_delay, cai, alai)
     return cai_delay_rate
 
 
-def compute_fr_delay_rate(fr_delay, fr, fspd, fr_delay_obj):
+def compute_fr_delay_rate(fr_delay, fr, fr_delay_obj, fspd=2.0):
     """Compute function fr_delay_rate variable."""
     fr_delay_rate = fr_delay_obj.rhs_as_array(fr_delay, fr, fspd)
     return fr_delay_rate
 
 
-def compute_lfc(al, palt):
+def compute_lfc(al, palt=3.2e9):
     """Compute function lfc variable."""
     lfc = divide(al, palt)
     return lfc
 
 
-def compute_f(ly, al, lfh, pl):
+def compute_f(ly, al, lfh=0.7, pl=0.1):
     """Compute function f variable."""
     f = multiply(1 - pl, multiply(lfh, multiply(ly, al)))
     return f
@@ -365,7 +351,7 @@ def compute_tai(io, fioaa):
     return tai
 
 
-def compute_dcph(pal, palt, dcph_table):
+def compute_dcph(pal, dcph_table, palt=3.2e9):
     """Compute function dcph variable."""
     dcph = dcph_table.interpolate(divide(pal, palt))
     return dcph
@@ -377,13 +363,13 @@ def compute_mlymc(aiph, mlymc_table):
     return mlymc
 
 
-def compute_mpai(ly, mlymc, lymc, alai):
+def compute_mpai(ly, mlymc, lymc, alai=2.0):
     """Compute function mpai variable."""
     mpai = divide(multiply(alai, multiply(ly, mlymc)), lymc)
     return mpai
 
 
-def compute_mpld(ly, dcph, sd):
+def compute_mpld(ly, dcph, sd=0.07):
     """Compute function mpld variable."""
     mpld = divide(ly, multiply(dcph, sd))
     return mpld
@@ -425,7 +411,7 @@ def compute_falm(pfr, falm_table):
     return falm
 
 
-def compute_fr(fpc, sfpc):
+def compute_fr(fpc, sfpc=230.0):
     """Compute function fr variable."""
     fr = divide(fpc, sfpc)
     return fr
@@ -455,13 +441,13 @@ def compute_lfd(lfert, lfdr):
     return lfd
 
 
-def compute_ly(lfert, lymc, lymap, lyf):
+def compute_ly(lfert, lymc, lymap, lyf=1.0):
     """Compute function ly variable."""
     ly = multiply(lyf, multiply(lfert, multiply(lymc, lymap)))
     return ly
 
 
-def compute_all(llmy, alln):
+def compute_all(llmy, alln=6000.0):
     """Compute function all variable."""
     all = multiply(alln, llmy)
     return all
@@ -485,13 +471,13 @@ def compute_uilr(uilpc, pop):
     return uilr
 
 
-def compute_lrui(uilr, uil, uildt):
+def compute_lrui(uilr, uil, uildt=10.0):
     """Compute function lrui variable."""
     lrui = maximum(0, divide(uilr - uil, uildt))
     return lrui
 
 
-def compute_lfr(lfert, lfrt, ilf):
+def compute_lfr(lfert, lfrt, ilf=600.0):
     """Compute function lfr variable."""
     lfr = divide(ilf - lfert, lfrt)
     return lfr
@@ -503,13 +489,13 @@ def compute_lfrt(falm, lfrt_table):
     return lfrt
 
 
-def compute_lymap(io, io70, lymap_table):
+def compute_lymap(io, lymap_table, io70=7.9e11):
     """Compute function lymap variable."""
     lymap = lymap_table.interpolate(io / io70)
     return lymap
 
 
-def compute_llmy(ly, ilf, llmy_table):
+def compute_llmy(ly, llmy_table, ilf=600.0):
     """Compute function llmy variable."""
     llmy = llmy_table.interpolate(divide(ly, ilf))
     return llmy
@@ -650,102 +636,18 @@ names_to_fullnames = {
 }
 
 
-class Agriculture(SectorWorld3):
+class Agriculture(SystemDynamicsModel):
     """World3 Pollution as a SystemDynamicsModel."""
 
-    def __init__(self, set_as_pyworld3=True):
+    def __init__(self):
         """Initialize Agriculture SystemDynamicsModel object."""
         super().__init__(
             states=states,
-            constants=constants,
+            constants=list(constants.keys()),
             exogenous=exogenous,
-            tables=tables,
             delays=delays,
             outputs=outputs,
             names_to_fullnames=names_to_fullnames,
-            set_as_pyworld3=set_as_pyworld3,
         )
         # self.initial_state["cai_delay"] = array([5e9])
         # self.initial_state["fr_delay"] = array([1])
-
-    # def rhs_as_array(self, time, state):
-    #     """Agriculture RHS."""
-    #     # Unpack states
-    #     al = state[0]
-    #     pal = state[1]
-    #     uil = state[2]
-    #     lfert = state[3]
-    #     cai_delay = state[4]
-    #     fr_delay = state[5]
-    #
-    #     # Interpolate exogenous at t=time
-    #     pop = self.exogenous_timetables["pop"].interpolate(time)
-    #     io = self.exogenous_timetables["io"].interpolate(time)
-    #     iopc = self.exogenous_timetables["iopc"].interpolate(time)
-    #     ppolx = self.exogenous_timetables["ppolx"].interpolate(time)
-    #
-    #     # Compute outputs (explicit each computation graph)
-    #
-    #     # cultivated land
-    #     # lfc = compute_lfc(al, self.constants["palt"])
-    #
-    #     # delays (agricultural inputs and perceived food ratio)
-    #     ai = compute_ai(cai_delay)
-    #     pfr = compute_pfr(fr_delay)
-    #     print("pfr:", pfr)
-    #     falm = compute_falm(pfr, self.table_functions["falm"])
-    #     aiph = compute_aiph(ai, falm, al)
-    #     lymc = compute_lymc(aiph, self.table_functions["lymc"])
-    #     mlymc = compute_mlymc(aiph, self.table_functions["mlymc"])
-    #
-    #     # urban-industrial land (from capital and population)
-    #     uilpc = compute_uilpc(iopc, self.table_functions["uilpc"])
-    #     uilr = compute_uilr(uilpc, pop)
-    #     lrui = compute_lrui(uilr, uil, self.constants["uildt"])
-    #     uil_rate = compute_uil_rate(lrui)
-    #
-    #     # land-yield from capital
-    #     lymap = compute_lymap(io, self.table_functions["lymap"])
-    #     ly = compute_ly(lfert, lymc, lymap, self.constants["lyf"])
-    #     llmy = compute_llmy(ly, self.constants["ilf"], self.table_functions["llmy"])
-    #
-    #     # food production
-    #     f = compute_f(ly, al, self.constants["lfh"], self.constants["pl"])
-    #     fpc = compute_fpc(f, pop)
-    #     fr = compute_fr(fpc, self.constants["sfpc"])
-    #     print("fr:", fr)
-    #     print("fr - pfr:", fr - pfr)
-    #     ifpc = compute_ifpc(iopc, self.table_functions["ifpc"])
-    #     fioaa = compute_fioaa(fpc, ifpc, self.table_functions["fioaa"])
-    #     tai = compute_tai(io, fioaa)
-    #
-    #     # land development
-    #     dcph = compute_dcph(pal, self.constants["palt"], self.table_functions["dcph"])
-    #     mpld = compute_mpld(ly, dcph, self.constants["sd"])
-    #     mpai = compute_mpai(ly, mlymc, lymc, self.constants["alai"])
-    #     fiald = compute_fiald(mpld, mpai, self.table_functions["fiald"])
-    #     ldr = compute_ldr(tai, fiald, dcph)
-    #     cai = compute_cai(tai, fiald)
-    #
-    #     # fertility degradation
-    #     lfdr = compute_lfdr(ppolx, self.table_functions["lfdr"])
-    #     lfd = compute_lfd(lfert, lfdr)
-    #     all_var = compute_all(llmy, self.constants["alln"])
-    #     ler = compute_ler(al, all_var)
-    #     lfrt = compute_lfrt(falm, self.table_functions["lfrt"])
-    #     lfr = compute_lfr(lfert, lfrt, self.constants["ilf"])
-    #
-    #     # state rates
-    #     al_rate = compute_al_rate(ldr, ler, lrui)
-    #     pal_rate = compute_pal_rate(ldr)
-    #     lfert_rate = compute_lfert_rate(lfr, lfd)
-    #     cai_delay_rate = compute_cai_delay_rate(
-    #         cai_delay, cai, self.constants["alai"], self.delays["ai"]
-    #     )
-    #     fr_delay_rate = compute_fr_delay_rate(
-    #         fr_delay, fr, self.constants["fspd"], self.delays["pfr"]
-    #     )
-    #
-    #     return array(
-    #         [al_rate, pal_rate, uil_rate, lfert_rate, cai_delay_rate, fr_delay_rate]
-    #     )

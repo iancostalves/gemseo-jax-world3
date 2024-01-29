@@ -1,18 +1,3 @@
-# Copyright 2021 IRT Saint Exupéry, https://www.irt-saintexupery.com
-#
-# This program is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License version 3 as published by the Free Software Foundation.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
-#
-# You should have received a copy of the GNU Lesser General Public License
-# along with this program; if not, write to the Free Software Foundation,
-# Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
-
 # Copyright 2023 IRT Saint Exupéry
 # Copyright 2023 ISAE-SUPAERO
 #
@@ -37,15 +22,16 @@
 """World3 Population sub-sector."""
 from __future__ import annotations
 
-from gemseo_world3.compatibility import arange
-from gemseo_world3.compatibility import array
-from gemseo_world3.compatibility import divide
-from gemseo_world3.compatibility import minimum
-from gemseo_world3.compatibility import multiply
-from gemseo_world3.ode.system_dynamics.delay import Delay
-from gemseo_world3.ode.system_dynamics.table_function import TableFunction
-from gemseo_world3.ode.system_dynamics.utils import hard_clip
-from gemseo_world3.ode.world3.sectorworld3 import SectorWorld3
+from jax.numpy import arange
+from jax.numpy import array
+from jax.numpy import divide
+from jax.numpy import minimum
+from jax.numpy import multiply
+
+from jax_sd.delay import Delay
+from jax_sd.table_function import TableFunction
+from jax_sd.utils import hard_clip
+from jax_sd.system_dynamics_model import SystemDynamicsModel
 
 
 class TableM1(TableFunction):
@@ -810,18 +796,16 @@ names_to_fullnames = {
 }
 
 
-class Population(SectorWorld3):
+class Population(SystemDynamicsModel):
     """World3 Population as a SystemDynamicsModel."""
 
-    def __init__(self, set_as_pyworld3=True):
+    def __init__(self):
         """Initialize Population SystemDynamicsModel object."""
         super().__init__(
             states=states,
-            constants=constants,
+            constants=list(constants.keys()),
             exogenous=exogenous,
-            tables=tables,
             delays=delays,
             outputs=outputs,
             names_to_fullnames=names_to_fullnames,
-            set_as_pyworld3=set_as_pyworld3,
         )
