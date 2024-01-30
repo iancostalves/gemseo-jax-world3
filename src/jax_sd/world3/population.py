@@ -578,31 +578,31 @@ def compute_p4_rate(mat3, d4):
 
 def compute_le_delay_rate(le_delay, le, lpd, le_delay_obj):
     """Compute function le_delay_rate variable."""
-    le_delay_rate = le_delay_obj.rhs_as_array(le_delay, le, lpd)
+    le_delay_rate = le_delay_obj.rhs(le_delay, le, lpd)
     return le_delay_rate
 
 
 def compute_iopc_delay3_rate(iopc_delay3, iopc, sad, iopc_delay3_obj):
     """Compute function iopc_delay3_rate variable."""
-    iopc_delay3_rate = iopc_delay3_obj.rhs_as_array(iopc_delay3, iopc, sad)
+    iopc_delay3_rate = iopc_delay3_obj.rhs(iopc_delay3, iopc, sad)
     return iopc_delay3_rate
 
 
 def compute_iopc_delay1_rate(iopc_delay1, iopc, ieat, iopc_delay1_obj):
     """Compute function iopc_delay1_rate variable."""
-    iopc_delay1_rate = iopc_delay1_obj.rhs_as_array(iopc_delay1, iopc, ieat)
+    iopc_delay1_rate = iopc_delay1_obj.rhs(iopc_delay1, iopc, ieat)
     return iopc_delay1_rate
 
 
 def compute_fcapc_delay_rate(fcapc_delay, fcapc, hsid, fcapc_delay_obj):
     """Compute function fcapc_delay_rate variable."""
-    fcapc_delay_rate = fcapc_delay_obj.rhs_as_array(fcapc_delay, fcapc, hsid)
+    fcapc_delay_rate = fcapc_delay_obj.rhs(fcapc_delay, fcapc, hsid)
     return fcapc_delay_rate
 
 
 def compute_hsapc_delay_rate(hsapc_delay, hsapc, hsid, hsapc_delay_obj):
     """Compute function hsapc_delay_rate variable."""
-    hsapc_delay_rate = hsapc_delay_obj.rhs_as_array(hsapc_delay, hsapc, hsid)
+    hsapc_delay_rate = hsapc_delay_obj.rhs(hsapc_delay, hsapc, hsid)
     return hsapc_delay_rate
 
 
@@ -793,6 +793,17 @@ names_to_fullnames = {
     "ple": "perceived life expectancy",
     "sfsn": "social family size norm",
     "tf": "total fertility",
+}
+initial_state = {
+    "p1": 6.5e8,
+    "p2": 7.0e8,
+    "p3": 1.9e8,
+    "p4": 60000000.0,
+    "le_delay": [28.04366986, 28.04366986, 28.04366986],
+    "iopc_delay3": [41.5625, 41.5625, 41.5625],
+    "fcapc_delay": [0.0886879, 0.0886879, 0.0886879],
+    "hsapc_delay": 7.2,
+    "iopc_delay1": 41.5625,
 }
 
 

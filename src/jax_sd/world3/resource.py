@@ -118,6 +118,7 @@ names_to_fullnames = {
     "pcrum": "per capita resource usage multiplier",
     "nrur": "nonrenewable resource usage rate",
 }
+initial_state = {"nr": 1.0e12}
 
 
 class Resource(SystemDynamicsModel):
@@ -133,21 +134,3 @@ class Resource(SystemDynamicsModel):
             outputs=outputs,
             names_to_fullnames=names_to_fullnames,
         )
-
-    # def rhs_as_array(self, time, state):
-    #     """Resource RHS."""
-    #     # Unpack state
-    #     # nr = state
-    #
-    #     # Interpolate exogenous input at t=time
-    #     iopc = self.exogenous_timetables["iopc"].interpolate(time)
-    #     pop = self.exogenous_timetables["pop"].interpolate(time)
-    #
-    #     # Compute outputs in correct order
-    #     # nrfr = compute_nrfr(nr, self.constants["nri"])
-    #     # fcaor = compute_fcaor(nrfr, self.table_functions["fcaor"])
-    #     pcrum = compute_pcrum(iopc, self.table_functions["pcrum"])
-    #     nrur = compute_nrur(self.constants["nruf"], pop, pcrum)
-    #     nr_rate = compute_nr_rate(nrur)
-    #
-    #     return nr_rate

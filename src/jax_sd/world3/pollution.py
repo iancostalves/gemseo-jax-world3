@@ -101,7 +101,7 @@ def compute_ppol_rate(ppapr, ppasr):
 
 def compute_ppgr_delay_rate(ppgr_delay, ppgr, pptd, ppgr_delay_obj):
     """Compute function ppgr_delay_rate variable."""
-    ppgr_delay_rate = ppgr_delay_obj.rhs_as_array(ppgr_delay, ppgr, pptd)
+    ppgr_delay_rate = ppgr_delay_obj.rhs(ppgr_delay, ppgr, pptd)
     return ppgr_delay_rate
 
 
@@ -159,6 +159,10 @@ names_to_fullnames = {
     "ppapr": "persistent pollution appearance rate",
     "ppasr": "persistent pollution assimilation rate",
 }
+initial_state = {
+    "ppol": 25000000.0,
+    "ppgr_delay": [1567875.0, 1567875.0, 1567875.0],
+}
 
 
 class Pollution(SystemDynamicsModel):
@@ -175,7 +179,7 @@ class Pollution(SystemDynamicsModel):
             names_to_fullnames=names_to_fullnames,
         )
 
-    # def rhs_as_array(self, time, state):
+    # def rhs(self, time, state):
     #     """Pollution RHS."""
     #     # Unpack states
     #     ppol = state[0]

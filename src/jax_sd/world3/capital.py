@@ -293,7 +293,7 @@ def compute_sc_rate(scir, scdr):
 
 def compute_luf_delay_rate(luf_delay, luf, lufdt, luf_delay_obj):
     """Compute function luf_delay_rate variable."""
-    luf_delay_rate = luf_delay_obj.rhs_as_array(luf_delay, luf, lufdt)
+    luf_delay_rate = luf_delay_obj.rhs(luf_delay, luf, lufdt)
     return luf_delay_rate
 
 
@@ -397,6 +397,11 @@ names_to_fullnames = {
     "pjas": "potential jobs in agricultural sector",
     "pjis": "potential jobs in industrial sector",
     "pjss": "potential jobs in service sector",
+}
+initial_state = {
+    "ic": 2.1e11,
+    "sc": 1.44e11,
+    "luf_delay": 1.33617978,
 }
 
 

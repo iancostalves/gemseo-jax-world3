@@ -305,13 +305,13 @@ def compute_lfert_rate(lfr, lfd):
 
 def compute_cai_delay_rate(cai_delay, cai, cai_delay_obj, alai=2.0):
     """Compute function cai_delay_rate variable."""
-    cai_delay_rate = cai_delay_obj.rhs_as_array(cai_delay, cai, alai)
+    cai_delay_rate = cai_delay_obj.rhs(cai_delay, cai, alai)
     return cai_delay_rate
 
 
 def compute_fr_delay_rate(fr_delay, fr, fr_delay_obj, fspd=2.0):
     """Compute function fr_delay_rate variable."""
-    fr_delay_rate = fr_delay_obj.rhs_as_array(fr_delay, fr, fspd)
+    fr_delay_rate = fr_delay_obj.rhs(fr_delay, fr, fspd)
     return fr_delay_rate
 
 
@@ -633,6 +633,14 @@ names_to_fullnames = {
     "uilr": "urban-industrial land required",
     "lrui": "land removal for urban-industrial use",
     "lfr": "land fertility regeneration",
+}
+initial_state = {
+    "al": 9.0e8,
+    "pal": 2.3e9,
+    "uil": 8200000.0,
+    "lfert": 600.0,
+    "cai_delay": 6.21013235e+09,
+    "fr_delay": 1.17097826,
 }
 
 

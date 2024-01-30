@@ -60,6 +60,7 @@ from jax.numpy import array
 from jax.numpy import atleast_1d
 from jax.numpy import atleast_2d
 from jax.numpy import concatenate
+from jax.numpy import empty
 from jax.numpy import ones
 from jax.tree_util import Partial
 from numpy import ndarray
@@ -350,10 +351,13 @@ class SystemDynamicsModel:
 
 
     def run_simulation(
-        self, time_initial, time_final, time_step, initial_state, exogenous_array
+        self, time_initial, time_final, time_step, initial_state, exogenous_array=None
     ):
-        # todo: check if exogenous array has correct length
-        solver = EulerSolver(jit(self.rhs_as_array), time_initial, time_final, time_step)
+        solver = EulerSolver(
+            jit(self.rhs_as_array), time_initial, time_final, time_step
+        )
+        if exogenous_array is None:
+            exogenous_array = empty((len(solver.time_vector),))
         if any([delay not in initial_state.keys() for delay in self.delays.keys()]):
             res = self.first_step_delays(
                 initial_state,
@@ -375,12 +379,13 @@ class SystemDynamicsModel:
         return results
 
     def compute_timestep(
-        self, time: ArrayType, state: ArrayType, exogenous: ArrayType
+        self, time: ArrayType, state: ArrayType, exogenous: ArrayType=None,
     ):
         # Pack states and exogenous and pack into input_data dict
         input_data = {"time": time}
         input_data.update({s: state[self.state_indexes[s]] for s in self.states})
-        input_data.update({e: exogenous[i] for i, e in enumerate(self.exogenous)})
+        if len(self.exogenous)!=0:
+            input_data.update({e: exogenous[i] for i, e in enumerate(self.exogenous)})
 
         # Compute
         values = self.chain.compute_all(input_data)

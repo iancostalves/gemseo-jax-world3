@@ -25,11 +25,30 @@ from __future__ import annotations
 from jax_sd.system_dynamics_model import merge_systems
 from jax_sd.system_dynamics_model import SystemDynamicsModel
 
-from jax_sd.world3.agriculture import Agriculture
-from jax_sd.world3.capital import Capital
-from jax_sd.world3.pollution import Pollution
-from jax_sd.world3.population import Population
-from jax_sd.world3.resource import Resource
+from jax_sd.world3.agriculture import Agriculture, tables as agr_tables, constants as agr_constants, initial_state as agr_initial_state
+from jax_sd.world3.capital import Capital, tables as cap_tables, constants as cap_constants, initial_state as cap_initial_state
+from jax_sd.world3.pollution import Pollution, tables as pol_tables, constants as pol_constants, initial_state as pol_initial_state
+from jax_sd.world3.population import Population, tables as pop_tables, constants as pop_constants, initial_state as pop_initial_state
+from jax_sd.world3.resource import Resource, tables as res_tables, constants as res_constants, initial_state as res_initial_state
+
+constants = {}
+constants.update({
+    **agr_constants, **cap_constants, **pol_constants, **pop_constants, **res_constants
+})
+
+tables = {}
+tables.update({
+    **agr_tables, **cap_tables, **pol_tables, **pop_tables, **res_tables
+})
+
+initial_state = {}
+initial_state.update({
+    **agr_initial_state,
+    **cap_initial_state,
+    **pol_initial_state,
+    **pop_initial_state,
+    **res_initial_state,
+})
 
 
 class World3(SystemDynamicsModel):
