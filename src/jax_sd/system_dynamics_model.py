@@ -48,6 +48,7 @@ from gemseo import create_mda
 from gemseo import generate_coupling_graph
 from gemseo.core.coupling_structure import MDOCouplingStructure
 from gemseo.disciplines.auto_py import AutoPyDiscipline
+from gemseo.mda.gauss_seidel import MDAGaussSeidel
 from gemseo.mda.newton_raphson import MDANewtonRaphson
 from gemseo.problems.scalable.linear.disciplines_generator import (
     create_disciplines_from_desc,
@@ -142,6 +143,8 @@ class SystemDynamicsModel:
     state_indexes: dict[str: ndarray]
 
     chain: JAXChain
+
+    chain_1st_step: JAXChain
 
     def __init__(
         self,
@@ -272,8 +275,44 @@ class SystemDynamicsModel:
 
         self.chain = JAXChain(disciplines)
 
+        # In an SD simulation, delays are treated as N-dimensional states, so in each
+        # step they are computed from time-integration solver and their rates are
+        # calculated and sent back to solver.
+        # But in the first time-step there is no information on initial state for these
+        # variables, the standard SD practice is to assume delays are equal to their
+        # respective inputs, but this means that the system state (inputs at each step)
+        # is dependent on output values at same step.
+        # In order to correctly account for this dependence we solve the MDA at this
+        # first step (instead of just making some ad-hoc iterations before
+        # time-integration begins)
+        def no_delay_function(input_data: InputDataType) -> InputDataType:
+            return {
+                delay_obj.output_name: input_data[delay_obj.input_name]
+                for delay_obj in self.delays.values()
+            }
+
+        disciplines_1st_step = [JAXDiscipline(
+            no_delay_function,
+            [delay_obj.input_name for delay_obj in self.delays.values()],
+            [delay_obj.output_name for delay_obj in self.delays.values()],
+            {delay_obj.input_name: 0.0 for delay_obj in self.delays.values()},
+            name="DELAYS",
+        )]
+        disciplines_1st_step.extend(
+            [
+                AutoJAXDiscipline(func, static_input_data=static_inputs, name=out)
+                for out, func in self.outputs.items()
+                # except the delay outputs
+                if out not in [f"{state}{self._rates_suffix}" for state in self.states]
+                and out not in [
+                       delay_obj.output_name for delay_obj in self.delays.values()
+                ]
+            ]
+        )
+        self.chain_1st_step = JAXChain(disciplines_1st_step)
+
         if plot_coupling_graph:
-            disciplines_to_plot = create_disciplines_from_desc([
+            chain_disciplines = create_disciplines_from_desc([
                 (
                     "ODE SOLVER",
                     ["d(states)/dt"],
@@ -290,49 +329,56 @@ class SystemDynamicsModel:
                     ["d(states)/dt"],
                 ),
             ])
-            disciplines_to_plot.extend(disciplines)
+            chain_disciplines.extend(disciplines)
             generate_coupling_graph(
-                disciplines_to_plot, f"{self.__class__.__name__}_coupling_graph.png"
+                chain_disciplines, f"{self.__class__.__name__}_coupling_graph.png"
+            )
+
+            chain_disciplines_1st_step = create_disciplines_from_desc(
+                [
+                    (
+                        "PURE STATES",
+                        ["states"],
+                        [s for s in self.states if s not in self.delays.keys()],
+                    ),
+                ]
+            )
+            chain_disciplines_1st_step.extend(disciplines_1st_step)
+            generate_coupling_graph(
+                chain_disciplines_1st_step,
+                f"{self.__class__.__name__}_coupling_graph_1st_step.png",
             )
 
     def first_step_delays(
         self,
-        initial_state: dict[str, ArrayType],
-        delay_initial_guess: dict[str, ArrayType]
+        initial_guess: dict[str, ArrayType],
+        time_initial: float,
     ):
         """Solve first step MDA to find initial state for delay variables."""
-        # In an SD simulation, delays are treated as N-dimensional states, so in each
-        # step they are computed from time-integration solver and their rates are
-        # calculated and sent back to solver.
-        # But in the first time-step there is no information on initial state for these
-        # variables, the standard SD practice is to assume delays are equal to their
-        # respective inputs, but this means that the system state (inputs at each step)
-        # is dependent on output values at same step.
-        # In order to correctly account for this dependence we solve the MDA at this
-        # first step (instead of just making some ad-hoc iterations before
-        # time-integration begins)
-        disciplines = []
-        disciplines.extend([
-            AutoJAXDiscipline(func, name=out)
-            for out, func in self.outputs.items()
-            # no need to compute rates
-            if out not in [f"{state}{self._rates_suffix}" for state in self.states]
-        ])
-
-        for delay, delay_obj in self.delays.items():
-            # add function that returns delay output with same value as input
-            def no_delay_function(input_data: InputDataType) -> InputDataType:
-                return {delay_obj.output_name: input_data[delay_obj.input_name]}
-            disciplines.append(JAXDiscipline(
-                no_delay_function,
-                [delay_obj.input_name],
-                [delay_obj.output_name],
-                {delay_obj.input_name: 0.0}
-            ))
-
-        mda = MDANewtonRaphson(disciplines, max_mda_iter=30, relax_factor=0.99, grammar_type=MDODiscipline.GrammarType.SIMPLE)
-        # todo: make few gauss-seidel iters then newton raphson
-        res = mda.execute(input_data={**initial_state, **delay_initial_guess})
+        if MDOCouplingStructure.is_self_coupled(self.chain_1st_step):
+            mda = MDAGaussSeidel(
+                [self.chain_1st_step],
+                max_mda_iter=50,
+                tolerance=1e-5,  # 1e-4 is enough precision, but 1e-5 has no bumps
+                over_relax_factor=0.98,
+                grammar_type=MDODiscipline.GrammarType.SIMPLE,
+            )
+            input_data = {
+                name: np_array([value]) for name, value in initial_guess.items()
+                if name not in self.delays.keys()
+            }
+            input_data.update({
+                delay_obj.output_name: np_array([initial_guess[delay]])
+                if delay_obj.order == 1 else np_array([initial_guess[delay][0]])
+                for delay, delay_obj in self.delays.items()
+            })
+            input_data["time"] = np_array([time_initial])
+            res = mda.execute(input_data)
+            mda.plot_residual_history(
+                save=True, filename="convergence-1st-step.png"
+            )
+        else:
+            res = initial_guess
 
         return res
 
@@ -348,26 +394,30 @@ class SystemDynamicsModel:
     #     non_opt_exogenous_array,
     # ):
 
-
-
     def run_simulation(
-        self, time_initial, time_final, time_step, initial_state, exogenous_array=None
+        self,
+        time_initial,
+        time_final,
+        time_step,
+        initial_state,
+        exogenous_array=None,
+        initial_guess=None,
     ):
         solver = EulerSolver(
             jit(self.rhs_as_array), time_initial, time_final, time_step
         )
         if exogenous_array is None:
             exogenous_array = empty((len(solver.time_vector),))
-        if any([delay not in initial_state.keys() for delay in self.delays.keys()]):
-            res = self.first_step_delays(
-                initial_state,
-                {delay: array([0.0]) for delay in self.delays.keys()},
-            )
-            initial_state = {
-                **initial_state, **{
-                    res[delay] * ones(delay.order) for delay in self.delays.keys()
-                }
-            }
+
+        # Launch 1st step MDA if necessary and update delay initial state
+        if initial_guess is None:
+            initial_guess = {}
+        initial_guess.update(initial_state)
+        results_1st_step = self.first_step_delays(initial_guess, time_initial)
+        initial_state.update({
+            delay: results_1st_step[delay_obj.output_name] * ones(delay_obj.order)
+            for delay, delay_obj in self.delays.items()
+        })
 
         initial_state_concat = concatenate(
             [atleast_1d(initial_state[s]) for s in self.states]

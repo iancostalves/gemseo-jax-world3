@@ -22,21 +22,25 @@
 """Dummy SystemDynamicsModel simulation."""
 import os
 
+from gemseo import configure_logger
 from matplotlib.pyplot import close
 from matplotlib.pyplot import savefig
 from matplotlib.pyplot import subplots
 
 from jax_sd.world3.world3 import World3
 from jax_sd.world3.world3 import constants
+from jax_sd.world3.world3 import initial_guess
 from jax_sd.world3.world3 import initial_state
 from jax_sd.world3.world3 import tables
 
-from jax.numpy import empty
+# from jax.numpy import empty
 
 from pyworld3.world3 import World3 as PyWorld3
 
 
 def main():
+    configure_logger()
+
     if not os.path.isdir("./world3"):
         os.mkdir("./world3")
     time_initial = 1900.0
@@ -61,6 +65,7 @@ def main():
         time_final=time_final,
         time_step=time_step,
         initial_state=initial_state,
+        initial_guess=initial_guess,
     )
 
     # Run pyworld3
@@ -69,7 +74,7 @@ def main():
     pyworld3.init_world3_variables()
     pyworld3.set_world3_table_functions()
     pyworld3.set_world3_delay_functions()
-    pyworld3.run_world3(fast=True)
+    pyworld3.run_world3()
 
     for output_name in model.outputs.keys():
         if hasattr(pyworld3, output_name):

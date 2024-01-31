@@ -50,6 +50,28 @@ initial_state.update({
     **res_initial_state,
 })
 
+initial_guess = {
+    'aiph': 5.333333333333333,
+    'cmi': 0.406484375,
+    'cuf': 0.9831910112359551,
+    'dcfs': 3.3545312499999995,
+    'frsn': 0.7,
+    'fsafc': 0.0009854210744768411,
+    'io': 66500000000.0,
+    'lmc': 0.9349625,
+    'lmf': 1.034195652173913,
+    'lmhs': 1.036,
+    'ly': 760.0,
+    'lymap': 1.0,
+    'lymc': 1.2666666666666666,
+    'nfc': 0.3941684297907364,
+    'pcrum': 0.17664062500000002,
+    'pjas': 675000000.0,
+    'pjis': 77700000.0,
+    'pjss': 139200000.0,
+    'sfsn': 1.198046875,
+}
+
 
 class World3(SystemDynamicsModel):
     """World3 model as a SystemDynamicsModel.
