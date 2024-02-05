@@ -39,8 +39,9 @@ def interpolate_data(x, x_data, y_data, cubic=False):
     """Cubic or linear interpolation function with JAX."""
     return cond(
         cubic,
-        InterpolatedUnivariateSpline(x_data, y_data)(x),
-        interp(x, x_data, y_data)
+        InterpolatedUnivariateSpline(x_data, y_data),
+        Partial(interp, xp=x_data, fp=y_data),
+        x,
     )
 
 
