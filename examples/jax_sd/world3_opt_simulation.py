@@ -65,7 +65,26 @@ from jax_sd.world3.world3 import initial_guess
 from jax_sd.world3.world3 import initial_state
 from jax_sd.world3.world3 import tables
 
+
+def exogenous_array(
+    time_array,
+    time_control_points,
+    fsafc_control_points,
+    cubic=True,
+):
+    # Interpolate control points to find control inputs at each timestep
+    fsafc = interpolate_data(time_array, time_control_points, fsafc_control_points, cubic)
+    # Concatenate into exogenous array
+    exo = array([fsafc]).T
+    return exo
+
 # Définir la fonction objectif
+
+def compute_ef():
+    pass
+
+def compute_hwi():
+    pass
 
 # Ajouter la fonction objectif à state
 
@@ -83,12 +102,21 @@ class World3Objective(SystemDynamicsModel):
         world3 = merge_systems(
             [Agriculture(), Capital(), Pollution(), Population(), Resource()]
         )
+        exogenous = world3.exogenous
+        exogenous.append("fsafc")
+
+        outputs = world3.outputs
+        outputs.pop("fsafc")
+        outputs.update({
+            "ef": compute_ef,
+            "hwi": compute_hwi,
+        })
         super().__init__(
             states=world3.states,
             constants=world3.constants,
-            exogenous=world3.exogenous,
+            exogenous=exogenous,
             delays=world3.delays,
-            outputs=world3.outputs,
+            outputs=outputs,
             names_to_fullnames=world3.names_to_fullnames,
         )
 
@@ -104,14 +132,16 @@ class SimulationDiscipline(JAXDiscipline):
         initial_state,
         static_inputs,
         time_control_points,
-        objective="welfare",
+        objective="ef",
     ):
         self.__objective = objective
-        self.__model = World3Objective() # Changement here from bathtub to bathtubObjective
+
+        self.__model = World3Objective()
         self.__model.make_output_chain(
             static_inputs=static_inputs,
             plot_coupling_graph=False,
         )
+
         self.__time_initial = time_initial
         self.__time_final = time_final
         self.__time_step = time_step
@@ -129,15 +159,12 @@ class SimulationDiscipline(JAXDiscipline):
         super().__init__(
             function=self.simulation,
             # TODO: change it
-            input_names=["flow_control_points", "temp_control_points"], # Change here
+            input_names=["fsafc_control_points"], # Change here
             output_names=output_names,
             # TODO: change it
             default_inputs={
-                "flow_control_points": np_array([
+                "fsafc_control_points": np_array([
                     0.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0 # Change here
-                ]),
-                "temp_control_points": np_array([
-                    0.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0 # Change here
                 ]),
             },
         )
@@ -179,7 +206,7 @@ def main():
 
     if not os.path.isdir("./world3_opt"):
         os.mkdir("./world3_opt")
-    time_initial = 1900.0
+    time_initial = 2020.0
     time_final = 2100.0
     time_step = 1.0
 
@@ -210,13 +237,6 @@ def main():
         l_b=0.0*np_ones(time_control_points.shape),
         u_b=10.0*np_ones(time_control_points.shape),
         value=5.0*np_ones(time_control_points.shape),
-        size=time_control_points.size,
-    )
-    design_space.add_variable(
-        "temp_control_points",
-        l_b=0.0 * np_ones(time_control_points.shape),
-        u_b=100.0 * np_ones(time_control_points.shape),
-        value=40.0 * np_ones(time_control_points.shape),
         size=time_control_points.size,
     )
     scenario = create_scenario(

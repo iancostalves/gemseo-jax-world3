@@ -108,7 +108,7 @@ def main():
     )
     model.make_output_chain(
         static_inputs={"dtc": 2.0, "c": 2.0, "t_table": table},
-        plot_coupling_graph=True,
+        plot_coupling_graph=False,
     )
 
     # Generate array of exogenous inputs

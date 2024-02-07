@@ -239,7 +239,7 @@ def main():
         "temp_delay": array([0.0, 0.0]),
         "welfare": array(0.0),
     }
-    time_control_points = np_array([0.0, 2.0, 5.0, 9.0, 15.0, 22.0, 30.0, 40.0, 50.0])
+    time_control_points = np_array([0.0, 2.0, 5.0, 9.0, 15.0, 22.0])#, 30.0, 40.0, 50.0])
 
     disc = SimulationDiscipline(
         time_initial=time_initial,

@@ -56,7 +56,7 @@ def main():
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
     model.make_output_chain(
         static_inputs=static_inputs,
-        plot_coupling_graph=True,
+        plot_coupling_graph=False,
     )
 
     # Run simulation and store results
