@@ -38,6 +38,10 @@ def compute_tempx(temperature, temp_to_ppolx):
     tempx = temperature * temp_to_ppolx
     return tempx
 
+# 1°C d'anomalie -> -0.44 anneés / le 2020
+# LE 2020 - .44 années / LE 2020 -> ratio de LE perdu
+# inverser table LMP -> ppolx correspondant à 1° -> temp_to_ppolx
+
 
 constants = {**w3_constants, **{"temp_to_ppolx": 0.5}}
 exogenous = w3_exogenous.append("temperature")
