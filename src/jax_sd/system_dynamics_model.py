@@ -409,7 +409,7 @@ class SystemDynamicsModel:
         )
         states = solver.solve_ivp(initial_state_concat, exogenous_array)
         vmap_exogenous = atleast_2d(exogenous_array).T \
-            if len(self.exogenous) == 1 else atleast_2d(exogenous_array)
+            if len(self.exogenous) <= 1 else atleast_2d(exogenous_array)
         results = vmap(self.compute_timestep)(
             solver.time_vector, states, vmap_exogenous
         )
