@@ -6,10 +6,14 @@ from __future__ import annotations
 
 from typing import Callable
 
+from jax import jit
+from jax.lax import scan
 from jax.numpy import append
 from jax.numpy import arange
 from jax.numpy import array
 from jax.numpy import atleast_1d
+from jax.numpy import atleast_2d
+from jax.numpy import concatenate
 from jax.numpy import empty
 
 from jax_sd.types import ArrayType
@@ -41,17 +45,19 @@ class EulerSolver:
             arange(time_initial, time_final, time_step), time_final
         )  # append time_final because arrange does not contain it
 
-    def step(self, time, state, exogenous):
-        state_rate = self.rhs_function(time, state, atleast_1d(exogenous))
+    def step(self, state, timed_exogenous):
+        state_rate = self.rhs_function(
+            timed_exogenous[0],
+            state,
+            timed_exogenous[1:],
+        )
         next_state = state + self.time_step * state_rate
-        return next_state
+        return next_state, next_state
 
-    def solve_ivp(self, state_initial, exogenous):
+    def solve_ivp(self, state_initial, exogenous_array):
         state = state_initial
-        states = empty((len(self.time_vector), len(state_initial)))
-        for i, time in enumerate(self.time_vector):
-            states = states.at[i].set(state)
-            new_state = self.step(time, state, exogenous[i])
-            state = new_state
+        timed_exogenous_array = concatenate(
+            [atleast_2d(self.time_vector).T, exogenous_array], axis=1
+        )
 
-        return array(states)
+        return scan(self.step, state, timed_exogenous_array)

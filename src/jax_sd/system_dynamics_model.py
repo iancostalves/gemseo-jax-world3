@@ -304,31 +304,33 @@ class SystemDynamicsModel:
                 for out, func in self.outputs.items()
                 # except the delay outputs
                 if out not in [f"{state}{self._rates_suffix}" for state in self.states]
-                and out not in [
+                   and out not in [
                        delay_obj.output_name for delay_obj in self.delays.values()
-                ]
+                   ]
             ]
         )
         self.chain_1st_step = JAXChain(disciplines_1st_step)
 
         if plot_coupling_graph:
-            chain_disciplines = create_disciplines_from_desc([
-                (
-                    "ODE SOLVER",
-                    ["d(states)/dt"],
-                    ["states"],
-                ),
-                (
-                    "STATES",
-                    ["states"],
-                    [s for s in self.states],
-                ),
-                (
-                    "STATE RATES",
-                    [f"{s}{self._rates_suffix}" for s in self.states],
-                    ["d(states)/dt"],
-                ),
-            ])
+            chain_disciplines = create_disciplines_from_desc(
+                [
+                    (
+                        "ODE SOLVER",
+                        ["d(states)/dt"],
+                        ["states"],
+                    ),
+                    (
+                        "STATES",
+                        ["states"],
+                        [s for s in self.states],
+                    ),
+                    (
+                        "STATE RATES",
+                        [f"{s}{self._rates_suffix}" for s in self.states],
+                        ["d(states)/dt"],
+                    ),
+                ]
+            )
             chain_disciplines.extend(disciplines)
             generate_coupling_graph(
                 chain_disciplines, f"{self.__class__.__name__}_coupling_graph.png"
@@ -362,15 +364,24 @@ class SystemDynamicsModel:
             over_relax_factor=0.98,
             grammar_type=MDODiscipline.GrammarType.SIMPLE,
         )
+        # mda = MDANewtonRaphson(
+        #     [self.chain_1st_step],
+        #     max_mda_iter=50,
+        #     tolerance=1e-5,  # 1e-4 is enough precision, but 1e-5 has no bumps
+        #     relax_factor=0.98,
+        #     grammar_type=MDODiscipline.GrammarType.SIMPLE,
+        # )
         input_data = {
             name: np_array([value]) for name, value in initial_guess.items()
             if name not in self.delays.keys()
         }
-        input_data.update({
-            delay_obj.output_name: np_array([initial_guess[delay]])
-            if delay_obj.order == 1 else np_array([initial_guess[delay][0]])
-            for delay, delay_obj in self.delays.items()
-        })
+        input_data.update(
+            {
+                delay_obj.output_name: np_array([initial_guess[delay]])
+                if delay_obj.order == 1 else np_array([initial_guess[delay][0]])
+                for delay, delay_obj in self.delays.items()
+            }
+        )
         input_data["time"] = np_array([time_initial])
         res = mda.execute(input_data)
         mda.plot_residual_history(
@@ -385,43 +396,30 @@ class SystemDynamicsModel:
         time_step,
         initial_state,
         exogenous_array=None,
-        initial_guess=None,
     ):
         solver = EulerSolver(
-            jit(self.rhs_as_array), time_initial, time_final, time_step
+            self.rhs_as_array, time_initial, time_final, time_step
         )
         if exogenous_array is None:
-            exogenous_array = empty((len(solver.time_vector),))
-
-        if MDOCouplingStructure.is_self_coupled(self.chain_1st_step):
-            # Launch 1st step MDA if necessary and update delay initial state
-            if initial_guess is None:
-                initial_guess = {}
-            initial_guess.update(initial_state)
-            results_1st_step = self.first_step_delays(initial_guess, time_initial)
-            initial_state.update({
-                delay: results_1st_step[delay_obj.input_name] * ones(delay_obj.order)
-                for delay, delay_obj in self.delays.items()
-            })
-
+            exogenous_array = empty((len(solver.time_vector), 1))
         initial_state_concat = concatenate(
             [atleast_1d(initial_state[s]) for s in self.states]
         )
-        states = solver.solve_ivp(initial_state_concat, exogenous_array)
-        vmap_exogenous = atleast_2d(exogenous_array).T \
-            if len(self.exogenous) <= 1 else atleast_2d(exogenous_array)
+        final_state, all_states = solver.solve_ivp(
+            initial_state_concat, exogenous_array
+        )
         results = vmap(self.compute_timestep)(
-            solver.time_vector, states, vmap_exogenous
+            solver.time_vector, all_states, exogenous_array
         )
         return results
 
     def compute_timestep(
-        self, time: ArrayType, state: ArrayType, exogenous: ArrayType=None,
+        self, time: ArrayType, state: ArrayType, exogenous: ArrayType = None,
     ):
         # Pack states and exogenous and pack into input_data dict
         input_data = {"time": time}
         input_data.update({s: state[self.state_indexes[s]] for s in self.states})
-        if len(self.exogenous)!=0:
+        if len(self.exogenous) != 0:
             input_data.update({e: exogenous[i] for i, e in enumerate(self.exogenous)})
 
         # Compute
