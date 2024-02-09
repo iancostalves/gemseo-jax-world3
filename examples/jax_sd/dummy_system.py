@@ -23,6 +23,7 @@
 from jax.numpy import append
 from jax.numpy import arange
 from jax.numpy import array
+from jax.numpy import atleast_2d
 from matplotlib.pyplot import savefig
 from matplotlib.pyplot import subplots
 
@@ -117,7 +118,7 @@ def main():
         time = append(arange(time_initial, time_final, time_step), time_final)
         time_switch = 0.5 * time_final
         y = sigmoid_function(time - time_switch)
-        return y
+        return atleast_2d(y).T
 
     # Run simulation and store results
     results = model.run_simulation(

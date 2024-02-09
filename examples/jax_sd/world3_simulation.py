@@ -21,8 +21,14 @@
 #    OTHER AUTHORS   - MACROSCOPIC CHANGES
 """Dummy SystemDynamicsModel simulation."""
 import os
+import time
 
 from gemseo import configure_logger
+from jax import jacfwd
+from jax import jacrev
+from jax import jit
+from jax import block_until_ready
+from jax.numpy import ones
 from matplotlib.pyplot import close
 from matplotlib.pyplot import savefig
 from matplotlib.pyplot import subplots
@@ -43,6 +49,7 @@ def main():
 
     if not os.path.isdir("./world3"):
         os.mkdir("./world3")
+        os.mkdir("./world3/outputs")
     time_initial = 1900.0
     time_final = 2100.0
     time_step = 1.0
@@ -59,29 +66,96 @@ def main():
         plot_coupling_graph=True,
     )
 
-    # Run simulation and store results
-    results = model.run_simulation(
-        time_initial=time_initial,
-        time_final=time_final,
-        time_step=time_step,
-        initial_state=initial_state,
-        initial_guess=initial_guess,
+    # Run 1st step MDA
+    # Note: this is done with GEMSEO, so its not JAX-able !
+    initial_guess.update(initial_state)
+    results_1st_step = model.first_step_delays(initial_guess, time_initial)
+    initial_state.update(
+        {
+            delay: results_1st_step[delay_obj.input_name] * ones(
+                delay_obj.order
+            )
+            for delay, delay_obj in model.delays.items()
+        }
     )
 
+    # Run simulation and store results
+    solve = model.run_simulation
+
+    t_0 = time.time()
+    block_until_ready(solve(time_initial, time_final, time_step, initial_state))
+    t_1 = time.time()
+    print("WITHOUT JIT COMPILATION")
+    print("Execution time:", t_1 - t_0)
+
+    jac_f = jacfwd(solve, argnums=3)
+    t_0 = time.time()
+    block_until_ready(jac_f(time_initial, time_final, time_step, initial_state))
+    t_1 = time.time()
+    print("Forward Jacobian time:", t_1 - t_0)
+
+    jac_r = jacrev(solve, argnums=3)
+    t_0 = time.time()
+    block_until_ready(jac_r(time_initial, time_final, time_step, initial_state))
+    t_1 = time.time()
+    print("Reverse Jacobian time:", t_1 - t_0)
+    print()
+
+    initial_state_test = {name: 0.9 * value for name, value in initial_state.items()}
+
+    solve = jit(model.run_simulation, static_argnums=[0, 1, 2])
+
+    t_0 = time.time()
+    block_until_ready(solve(time_initial, time_final, time_step, initial_state_test))
+    t_1 = time.time()
+    print("WITH JIT COMPILATION")
+    print("Compilation and execution time:", t_1 - t_0)
+
+    t_0 = time.time()
+    res = block_until_ready(solve(time_initial, time_final, time_step, initial_state))
+    t_1 = time.time()
+    print("Execution time:", t_1 - t_0)
+
+    jac_f = jit(jacfwd(model.run_simulation, argnums=3), static_argnums=[0, 1, 2])
+
+    t_0 = time.time()
+    block_until_ready(jac_f(time_initial, time_final, time_step, initial_state_test))
+    t_1 = time.time()
+    print("Forward Jacobian Comp + Exec time:", t_1 - t_0)
+    t_0 = time.time()
+    block_until_ready(jac_f(time_initial, time_final, time_step, initial_state))
+    t_1 = time.time()
+    print("Forward Jacobian Exec time:", t_1 - t_0)
+
+    jac_r = jit(jacrev(model.run_simulation, argnums=3), static_argnums=[0, 1, 2])
+
+    t_0 = time.time()
+    block_until_ready(jac_r(time_initial, time_final, time_step, initial_state_test))
+    t_1 = time.time()
+    print("Reverse Jacobian Comp + Exec time:", t_1 - t_0)
+    t_0 = time.time()
+    block_until_ready(jac_r(time_initial, time_final, time_step, initial_state))
+    t_1 = time.time()
+    print("Reverse Jacobian Exec time:", t_1 - t_0)
+    print()
+
     # Run pyworld3
+    t_0 = time.time()
     pyworld3 = PyWorld3()
     pyworld3.init_world3_constants()
     pyworld3.init_world3_variables()
     pyworld3.set_world3_table_functions()
     pyworld3.set_world3_delay_functions()
     pyworld3.run_world3()
+    t_1 = time.time()
+    print("PyWorld3 initialization and execution time:", t_1 - t_0)
 
     for output_name in model.outputs.keys():
         if hasattr(pyworld3, output_name):
             fig, ax = subplots()
             ax.plot(
-                results["time"],
-                results[output_name],
+                res["time"],
+                res[output_name],
                 label="JAX-SD",
             )
             ax.plot(
@@ -91,7 +165,7 @@ def main():
                 label="pyworld3",
             )
             ax.legend(loc="upper left")
-            savefig(f"./world3/{output_name}.png")
+            savefig(f"./world3/outputs/{output_name}.png")
             close(fig)
 
 

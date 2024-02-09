@@ -55,9 +55,9 @@ def compute_volume_rate(flow_in, flow_out):
     return volume_rate
 
 
-# def compute_spent_volume_rate(flow_in):
-#     spent_volume_rate = flow_in
-#     return spent_volume_rate
+def compute_spent_volume_rate(flow_in):
+    spent_volume_rate = flow_in
+    return spent_volume_rate
 
 
 # Temperature dynamics : warming/cooling of the water in bathtub
@@ -92,7 +92,7 @@ def compute_temp_delay_rate(temp_delay, temp_control, temp_delay_obj, temp_time)
     return temp_delay_rate
 
 
-states = ["temperature", "volume"]  # , "spent_volume"]
+states = ["temperature", "volume", "spent_volume"]
 constants = ["outflow_coef", "flow_time", "temp_time"]
 exogenous = ["flow_control", "temp_control"]
 delays = {
@@ -107,7 +107,7 @@ outputs = {
     "flow_in": compute_flow_in,
     "flow_out": compute_flow_out,
     "volume_rate": compute_volume_rate,
-    # "spent_volume_rate": compute_spent_volume_rate,
+    "spent_volume_rate": compute_spent_volume_rate,
     "temp_in": compute_temp_in,
     "temp_out": compute_temp_out,
     "heat_flow": compute_heat_flow,
@@ -118,7 +118,7 @@ outputs = {
 names = {
     "temperature": "Water Temperature (°C)",
     "volume": "Water Volume (L)",
-    # "spent_volume": "Total spent inflow volume (L)",
+    "spent_volume": "Total spent inflow volume (L)",
     "outflow_coef": "Volume to outflow coefficient (1/s)",
     "flow_time": "Flow control delay time (s)",
     "temp_time": "Temperature control delay time (s)",
@@ -185,7 +185,15 @@ def plot_bathtub_results(results, folder="./bathtub"):
         results["time"],
         results["volume"],
         "k",
+        label="bathtub",
     )
+    axes[1].plot(
+        results["time"],
+        results["spent_volume"],
+        "b--",
+        label="total spent",
+    )
+    axes[1].legend(loc="best")
     axes[1].set_ylabel("Water volume [L]")
 
     axes[2].plot(
@@ -208,6 +216,7 @@ def plot_bathtub_results(results, folder="./bathtub"):
     )
     axes[2].legend(loc="best")
     axes[2].set_ylabel("Temperature [°C]")
+    axes[2].set_xlabel("Time [s]")
 
     savefig(f"{folder}/results.png")
     close(fig)
@@ -227,7 +236,7 @@ def main():
     # Set table and constants as static inputs and make output chain
     model.make_output_chain(
         static_inputs={"outflow_coef": 0.1, "flow_time": 1.0, "temp_time": 5.0},
-        plot_coupling_graph=False,
+        plot_coupling_graph=True,
     )
 
     # Run simulation and store results

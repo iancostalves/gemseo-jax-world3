@@ -25,6 +25,7 @@ import os
 from gemseo import configure_logger
 from gemseo import create_design_space
 from gemseo import create_scenario
+from gemseo.core.mdofunctions.mdo_function import MDOFunction
 from numpy import array as np_array
 from numpy import ones as np_ones
 
@@ -76,25 +77,25 @@ def exogenous_array(
 
 
 # Add an integrated objective function to the bathtub system
-def compute_utility(
+def compute_discomfort(
     temperature,
     volume,
     temperature_desired=40.0,
     volume_desired=50.0,
     volume_to_temperature_valuation=0.2,
 ):
-    utility = power(temperature - temperature_desired, 2.0)\
+    discomfort = power(temperature - temperature_desired, 2.0)\
               + volume_to_temperature_valuation * power(volume - volume_desired, 2.0)
-    return utility
+    return discomfort
 
 
-def compute_welfare_rate(utility):
-    welfare_rate = utility
-    return welfare_rate
+def compute_cumulative_discomfort_rate(discomfort):
+    cumulative_discomfort_rate = discomfort
+    return cumulative_discomfort_rate
 
 
 states = bathtub_states
-states.append("welfare")
+states.append("cumulative_discomfort")
 
 constants = bathtub_constants
 constants.extend([
@@ -107,16 +108,19 @@ exogenous = bathtub_exogenous
 delays = bathtub_delays
 
 outputs = bathtub_outputs
-outputs.update({"utility": compute_utility, "welfare_rate": compute_welfare_rate})
+outputs.update({
+    "discomfort": compute_discomfort,
+    "cumulative_discomfort_rate": compute_cumulative_discomfort_rate
+})
 
 names = bathtub_names
 names.update({
-    "welfare": "measure of time-integrated utility function",
+    "cumulative_discomfort": "measure of time-integrated discomfort function",
     "temperature_desired": "desired bathtub temperature",
     "volume_desired": "desired bathtub volume",
     "volume_to_temperature_valuation":
-        "volume to temperature ratio of square-error valuation on utility function",
-    "utility": "weighted sum of square-error from bathtub state and desired state",
+        "volume to temperature ratio of square-error valuation on discomfort function",
+    "discomfort": "weighted sum of square-error from bathtub state and desired state",
 })
 
 
@@ -145,13 +149,15 @@ class SimulationDiscipline(JAXDiscipline):
         initial_state,
         static_inputs,
         time_control_points,
-        objective="welfare",
+        objective="cumulative_discomfort",
+        endpoint_constraint="spent_volume",
     ):
         self.__objective = objective
+        self.__endpoint_contraint = endpoint_constraint
         self.__model = BathtubObjective()
         self.__model.make_output_chain(
             static_inputs=static_inputs,
-            plot_coupling_graph=False,
+            plot_coupling_graph=True,
         )
         self.__time_initial = time_initial
         self.__time_final = time_final
@@ -166,7 +172,7 @@ class SimulationDiscipline(JAXDiscipline):
         output_names = []
         output_names.extend(self.__model.outputs.keys())
         output_names.extend(self.__model.states)
-        output_names.extend(["time", "objective"])
+        output_names.extend(["time", "objective", "endpoint_constraint"])
         super().__init__(
             function=self.simulation,
             input_names=["flow_control_points", "temp_control_points"],
@@ -204,12 +210,16 @@ class SimulationDiscipline(JAXDiscipline):
         initial_state_concat = concatenate(
             [atleast_1d(self.__initial_state[s]) for s in self.__model.states]
         )
-        state = solver.solve_ivp(initial_state_concat, exo)
+        final_state, all_states = solver.solve_ivp(initial_state_concat, exo)
         results = vmap(self.__model.compute_timestep)(
-            solver.time_vector, state, exo
+            solver.time_vector, all_states, exo
         )
-        objective = results[self.__objective][-1]
-        results["objective"] = objective
+        results["objective"] = 1e-4 * final_state[
+            self.__model.state_indexes[self.__objective]
+        ]
+        results["endpoint_constraint"] = 1e-2 * final_state[
+            self.__model.state_indexes[self.__endpoint_contraint]
+        ]
 
         return results
 
@@ -217,8 +227,8 @@ class SimulationDiscipline(JAXDiscipline):
 def main():
     configure_logger()
 
-    if not os.path.isdir("./bathtub_opt"):
-        os.mkdir("./bathtub_opt")
+    if not os.path.isdir("./bathtub_opt_constraint"):
+        os.mkdir("./bathtub_opt_constraint")
 
     time_initial = 0.0
     time_final = 50.0
@@ -237,7 +247,7 @@ def main():
         "spent_volume": array(0.0),
         "flow_delay": array(0.0),
         "temp_delay": array([0.0, 0.0]),
-        "welfare": array(0.0),
+        "cumulative_discomfort": array(0.0),
     }
     time_control_points = np_array([0.0, 2.0, 5.0, 9.0, 15.0, 22.0, 30.0, 40.0, 50.0])
 
@@ -250,10 +260,12 @@ def main():
         time_control_points=time_control_points,
     )
 
-    disc.add_differentiated_outputs(["objective"])
-    # print(disc.default_inputs)
-    # disc.compile_jit(pre_run=True)
-    #
+    disc.add_differentiated_inputs()
+    disc.add_differentiated_outputs(["objective", "endpoint_constraint"])
+    print(disc._differentiated_inputs)
+    print(disc._differentiated_outputs)
+    disc.compile_jit(pre_run=True)
+
     design_space = create_design_space()
     design_space.add_variable(
         "flow_control_points",
@@ -269,11 +281,19 @@ def main():
         value=40.0 * np_ones(time_control_points.shape),
         size=time_control_points.size,
     )
+
     scenario = create_scenario(
         [disc], "MDF", "objective", design_space, grammar_type=disc.grammar_type
     )
-    scenario_params = {"max_iter": 100, "algo": "L-BFGS-B"}
+    scenario.add_constraint(
+        "endpoint_constraint",
+        MDOFunction.ConstraintType.INEQ,
+        value=1.5,
+    )
+    # scenario_params = {"max_iter": 100, "algo": "L-BFGS-B"}
+    scenario_params = {"max_iter": 100, "algo": "NLOPT_SLSQP"}
     scenario.execute(input_data=scenario_params)
+    scenario.post_process("OptHistoryView", save=True, show=False)
 
     # Plot optimal solution
     input_opt = {
@@ -281,7 +301,7 @@ def main():
         for input_name in disc.input_names
     }
     result_opt = disc.simulation(input_opt)
-    plot_bathtub_results(result_opt, "./bathtub_opt")
+    plot_bathtub_results(result_opt, "./bathtub_opt_constraint")
 
 
 if __name__ == "__main__":
