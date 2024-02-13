@@ -23,49 +23,71 @@
 from __future__ import annotations
 
 from jax.numpy import divide
+from jax.numpy import sqrt
 
+from jax_sd.table_function import interpolate_data
 from jax_sd.world3.pollution import Pollution, constants as w3_constants, exogenous as w3_exogenous, outputs as w3_outputs, names_to_fullnames as w3_names
+from jax_sd.world3.population import TableLMP
 from jax_sd.system_dynamics_model import SystemDynamicsModel
 
 
-def compute_ppolx(ppol, ppol70, tempx):
+def compute_ppolx(ppol, ccx, ppol70, ccx_to_ppolx):
     """Compute function ppolx variable."""
-    ppolx = divide(ppol, ppol70) + tempx
+    ppolx = divide(ppol, ppol70) + ccx_to_ppolx * ccx
     return ppolx
 
 
-def compute_tempx(temperature, temp_to_ppolx):
-    tempx = temperature * temp_to_ppolx
-    return tempx
-
-# 1°C d'anomalie -> -0.44 anneés / le 2020
-# LE 2020 - .44 années / LE 2020 -> ratio de LE perdu
-# inverser table LMP -> ppolx correspondant à 1° -> temp_to_ppolx
+def compute_ccx(temperature):
+    ccx = sqrt(temperature)
+    return ccx
 
 
-constants = {**w3_constants, **{"temp_to_ppolx": 0.5}}
-exogenous = w3_exogenous.append("temperature")
-outputs = w3_outputs.update({
+# Data to simple climate pollution calibration : lifetime lost to +1°C, lifetime 1970
+years_lost_to_1degC = 0.44
+le_1970 = 56.112
+
+# Calculate lifetime multiplier associated to 1°C and use Population TableFunction to
+# "convert" into equivalent persistent pollution index
+lmp_1degC = (le_1970 - years_lost_to_1degC) / le_1970
+ppolx_data = TableLMP().input_data
+lmp_data = TableLMP().output_data
+ccx_to_ppolx = interpolate_data(
+    x=lmp_1degC,
+    x_data=lmp_data,
+    y_data=ppolx_data,
+    cubic=True,
+)
+
+constants = w3_constants
+constants.update({"ccx_to_ppolx": ccx_to_ppolx})
+
+exogenous = w3_exogenous
+exogenous.append("temperature")
+
+outputs = w3_outputs
+outputs.update({
     "ppolx": compute_ppolx,
-    "tempx": compute_tempx,
+    "ccx": compute_ccx,
 })
-names = w3_names.update({
+
+names = w3_names
+names.update({
     "ppolx": "persistent and climate pollution index",
-    "tempx": "climate pollution index",
+    "ccx": "climate change index",
     "temperature": "temperature increase above pre-industrial",
-    "temp_to_ppolx": "temperature to index scaling factor",
+    "ccx_to_ppolx": "climate change to persistent pollution index scaling factor",
 })
 
 
 class ClimatePollution(SystemDynamicsModel):
 
     def __init__(self):
-        """Initialize Pollution SystemDynamicsModel object."""
+        """Initialize Climate Pollution SystemDynamicsModel object."""
         super().__init__(
-            states=Pollution.states,
+            states=Pollution().states,
             constants=list(constants.keys()),
             exogenous=exogenous,
-            delays=Pollution.delays,
+            delays=Pollution().delays,
             outputs=outputs,
             names_to_fullnames=names,
         )

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 
+from jax.numpy import array
 from jax.numpy import divide
+from jax.numpy import multiply
 from jax.numpy import exp
 from jax.numpy import log
 from jax.numpy import sqrt
@@ -18,8 +20,8 @@ def compute_cum_emissions_rate(emissions):  # noqa: D103
 
 
 # Accounting emissions to airborne and uptake ------------------------------------------
-def compute_airborne(airborne_reservoir):  # noqa: D103
-    airborne = sum(airborne_reservoir, axis=0)
+def compute_airborne(reservoir):  # noqa: D103
+    airborne = sum(reservoir, axis=0)
     return airborne
 
 
@@ -29,55 +31,34 @@ def compute_uptake(cum_emissions, airborne):  # noqa: D103
 
 
 # Airborne reservoir dynamics ----------------------------------------------------------
-def compute_iirf100(  # noqa: D103
-    temperature,
-    airborne,
-    uptake,
-    coeff_temp,
-    coeff_airborne,
-    coeff_uptake,
-    iirf_pre_ind,
-):
-    iirf100 = (
-        iirf_pre_ind
-        + coeff_temp * temperature
-        + coeff_airborne * airborne
-        + coeff_uptake * uptake
-    )
+def compute_iirf100(temperature, airborne, uptake, rt, ra, ru, r0):
+    iirf100 = r0 + rt * temperature + ra * airborne + ru * uptake
     return iirf100
 
 
-def compute_timescale_factor(iirf100, iirf_const0, iirf_const1):  # noqa: D103
-    timescale_factor = exp(iirf_const0 + iirf_const1 * iirf100)
-    return timescale_factor
+def compute_alpha(iirf100, g0, g1):  # noqa: D103
+    alpha = g0 * exp(iirf100 / g1)
+    return alpha
 
 
-def compute_airborne_reservoir_rate(  # noqa: D103
-    emissions, airborne_reservoir, timescale_factor, frac_emi_res, decay_timescale
+def compute_reservoir_rate(  # noqa: D103
+    emissions, reservoir, alpha, a, tau
 ):
-    airborne_reservoir_rate = frac_emi_res * emissions - divide(
-        airborne_reservoir, timescale_factor * decay_timescale
-    )
-    return airborne_reservoir_rate
+    reservoir_rate = emissions * a - divide(reservoir, alpha * tau)
+    return reservoir_rate
 
 
-def compute_atm_concentration(airborne, atm_concentration_pre_ind):  # noqa: D103
-    atm_concentration = atm_concentration_pre_ind + airborne
-    return atm_concentration
+def compute_conc(airborne, conc_pre_ind, emis_to_conc):
+    conc = conc_pre_ind + emis_to_conc * airborne
+    return conc
 
 
 # Forcing ------------------------------------------------------------------------------
-def compute_ghg_forcing(
-    atm_concentration,
-    atm_concentration_pre_ind,
-    coeff_log,
-    coeff_sqrt,
-    coeff_lin,
-):
+def compute_ghg_forcing(conc, conc_pre_ind, f1, f2, f3):
     ghg_forcing = (
-        coeff_log * log(atm_concentration / atm_concentration_pre_ind) / log(2.0)
-        + coeff_lin * (atm_concentration - atm_concentration_pre_ind)
-        + coeff_sqrt * (sqrt(atm_concentration) - sqrt(atm_concentration_pre_ind))
+        f1 * log(conc / conc_pre_ind)
+        + f2 * (conc - conc_pre_ind)
+        + f3 * (sqrt(conc) - sqrt(conc_pre_ind))
     )
     return ghg_forcing
 
@@ -92,35 +73,57 @@ def compute_forcing(  # noqa: D103
 
 
 # Constants computation
-co2_frac_emi_res = [0.2173, 0.224, 0.2824, 0.2763]
-co2_decay_timescale = [1000000000.0, 394.4, 36.53, 4.304]
+a_co2 = array([0.2173, 0.224, 0.2824, 0.2763])
+tau_co2 = array([1000000000.0, 394.4, 36.54, 4.304])
+r0_co2 = 33.9
+ru_co2 = 0.0188
+rt_co2 = 2.67
+ra_co2 = 0.0
+pi_conc_co2 = 278.0
+emis2conc_co2 = 0.46888759388759393
+f1_co2 = 4.57
+f2_co2 = 0.0
+f3_co2 = 0.086
 
-# a_i = array(frac_emi_res)
-# t_i = array(decay_timescale)
-#
-# g1 = sum(
-#     multiply(
-#         multiply(a_i, t_i), (1 - multiply(1 + divide(100, t_i), exp(divide(-100,
-#         t_i))))
-#     )
-# )
-# g0 = exp(-sum(multiply(multiply(a_i, t_i), 1 - exp(divide(-100, t_i)))) / g1)
 
-states = ["cum_emissions", "airborne_reservoir"]
+# Some constants must be computed from a set of constants
+def alpha_linearization_coeffs(a, tau):
+    g1 = sum(
+        multiply(
+            multiply(a, tau),
+            (1 - multiply(
+                1 + divide(100, tau), exp(divide(-100, tau))
+            ))
+        )
+    )
+    g0 = exp(
+        -sum(
+            multiply(
+                multiply(a, tau),
+                1 - exp(divide(-100, tau)),
+            )
+        ) / g1
+    )
+    return g0, g1
+
+
+g0_co2, g1_co2 = alpha_linearization_coeffs(a=a_co2, tau=tau_co2)
+
+states = ["cum_emissions", "reservoir"]
 constants = {
-    "n_reservoir": 4,
-    "coeff_temp": 5.774744,
-    "coeff_airborne": 0.0,
-    "coeff_uptake": 0.013291,
-    "iirf_pre_ind": 33.09034,
-    "iirf_const0": -4.74545,
-    "iirf_const1": 0.090572,
-    "frac_emi_res": co2_frac_emi_res,
-    "decay_timescale": co2_decay_timescale,
-    "atm_concentration_pre_ind": 588.0,
-    "coeff_log": 3.93,
-    "coeff_sqrt": 0.000,
-    "coeff_lin": 0.0,
+    "a": a_co2,
+    "tau": tau_co2,
+    "rt": rt_co2,
+    "ra": ra_co2,
+    "ru": ru_co2,
+    "r0": r0_co2,
+    "g0": g0_co2,
+    "g1": g1_co2,
+    "conc_pre_ind": pi_conc_co2,
+    "f1": f1_co2,
+    "f2": f2_co2,
+    "f3": f3_co2,
+    "emis_to_conc": emis2conc_co2,
 }
 exogenous = ["emissions", "temperature", "ext_forcing", "non_ghg_forcing"]
 tables = {}
@@ -130,39 +133,39 @@ outputs = {
     "airborne": compute_airborne,
     "uptake": compute_uptake,
     "iirf100": compute_iirf100,
-    "timescale_factor": compute_timescale_factor,
-    "airborne_reservoir_rate": compute_airborne_reservoir_rate,
-    "atm_concentration": compute_atm_concentration,
+    "alpha": compute_alpha,
+    "reservoir_rate": compute_reservoir_rate,
+    "conc": compute_conc,
     "ghg_forcing": compute_ghg_forcing,
     "forcing": compute_forcing,
 }
 names_to_fullnames = {
     "cum_emissions": "cumulative emissions (Gt GHG)",
-    "airborne_reservoir": "GHG content of airborne reservoirs (Gt GHG)",
-    "n_reservoir": "number of airborne reservoirs for GHG decay disaggregation",
-    "coeff_temp": "iIRF_100 sensitivity to temperature",
-    "coeff_airborne": "iIRF_100 sensitivity to airborne content",
-    "coeff_uptake": "iIRF_100 sensitivity to cumulative uptake",
-    "iirf_pre_ind": "pre-industrial average airborne fraction",
-    "iirf_const0": "value of analytic approximation of timescale factor",
-    "iirf_const1": "gradient of analytic approximation of timescale factor",
-    "frac_emi_res": "fraction of emissions entering reservoirs",
-    "decay_timescale": "atmospheric lifetime of GHG in reservoirs",
-    "atm_concentration_pre_ind": "pre-industrial content of GHG in atmosphere (Gt GHG)",
-    "coeff_log": "forcing coeffincient of logarithmic term with concentration",
-    "coeff_sqrt": "forcing coeffincient of square-root term with concentration",
-    "coeff_lin": "forcing coeffincient of linear term with concentration",
+    "reservoir": "GHG content of airborne reservoirs (Gt GHG)",
+    "a": "fraction of GHG emissions entering each reservoir",
+    "tau": "atmospheric lifetime of GHG per reservoir",
+    "rt": "iIRF_100 sensitivity to temperature",
+    "ra": "iIRF_100 sensitivity to airborne content",
+    "ru": "iIRF_100 sensitivity to cumulative uptake",
+    "r0": "pre-industrial iIRF_100",
+    "g0": "value of analytic approximation of timescale factor",
+    "g1": "gradient of analytic approximation of timescale factor",
+    "conc_pre_ind": "pre-industrial GHG atmospheric concentration",
+    "f1": "forcing coeffincient of logarithmic term with concentration",
+    "f2": "forcing coeffincient of linear term with concentration",
+    "f3": "forcing coeffincient of square-root term with concentration",
+    "emis_to_conc": "GHG quantity to concentration sacling factor",
     "emissions": "GHG emissions",
     "ext_forcing": "external forcing",
+    "non_ghg_forcing": "non GHG forcings (short-lived)",
     "airborne": "GHG content in the atmosphere (sum of reservoirs)",
     "uptake": "cumulative uptake GHG content",
     "iirf100": "average airborne fraction of GHG over 100 years",
-    "timescale_factor": "state-dependant multiplicative factor of GHG lifetime",
-    "atm_concentration": "concentration of GHG in atmosphere",
+    "alpha": "state-dependant multiplicative factor of GHG lifetime",
+    "conc": "concentration of GHG in atmosphere",
     "temperature": "temperature increase above pre-industrial",
     "ghg_forcing": "forcing from GHG emissions",
     "forcing": "effective radiative forcing",
-    "non_ghg_forcing": "non GHG forcings (short-lived)",
 }
 
 

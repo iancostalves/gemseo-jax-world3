@@ -4,8 +4,8 @@ from __future__ import annotations
 from jax_sd.system_dynamics_model import SystemDynamicsModel
 
 
-def compute_industry_emissions(net_output, emission_intensity):
-    industry_emissions = net_output * emission_intensity
+def compute_industry_emissions(io, emission_intensity):
+    industry_emissions = io * emission_intensity
     return industry_emissions
 
 
@@ -40,7 +40,7 @@ constants = {
     # "non_co2_to_co2_share": 0.12,
 }
 exogenous = [
-    "net_output",
+    "io",
     "emission_control",
     "emission_intensity",
 ]
@@ -58,7 +58,7 @@ names_to_fullnames = {
     "land_emissions_decline_rate": "decline rate of land co2 emissions",
     "land_emissions_2015": "land emissions in 2015",
     "non_co2_to_co2_share": "scaling of co2 emissions to account non-co2",
-    "net_output": "net economic output after damage and abatement",
+    "io": "industrial output",
     "industry_emissions": "industrial co2 emissions",
     "emission_control": "emissions control rate",
     "emission_intensity": "carbon intensity of the economy",
