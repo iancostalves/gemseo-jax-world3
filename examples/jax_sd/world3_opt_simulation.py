@@ -39,6 +39,7 @@ from jax.numpy import array
 from jax.numpy import atleast_1d
 from jax.numpy import concatenate
 from jax.numpy import power
+from jax.numpy import log
 from matplotlib.pyplot import close
 from matplotlib.pyplot import savefig
 from matplotlib.pyplot import subplots
@@ -69,26 +70,48 @@ from jax_sd.world3.world3 import tables
 from scipy.interpolate import interp1d
 
 # Tabulated functions for ecological footprint and human welfare index
-LEI = [
-   0,
-   0.16,
-   0.33,
-   0.5,
-   0.67,
-   0.84,
-   1
-]
-EI = [
-   0.0,
-   0.81,
-   0.88,
-   0.92,
-   0.95,
-   0.98,
-   0.99,
-   1.0
-  ]
-AL = np_array([9, 10, 11, 13, 16, 20, 24, 26, 27, 27, 27]) * 1e8
+
+table_lei = TableFunction(
+    input_data=array([25.0, 35.0, 45.0, 55.0, 65.0, 75.0, 85.0]),
+    output_data=array([0.0, 0.16, 0.33, 0.5, 0.67, 0.84, 1.0]),
+    input_name="le",
+    output_name="lei",
+)
+
+table_ei = TableFunction(
+    input_data=array([0.0, 1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0]),
+    output_data=array([0.0, 0.81, 0.88, 0.92, 0.95, 0.98, 0.99, 1.0]),
+    input_name="gdpc",
+    output_name="ei",
+)
+
+table_gdpc = TableFunction(
+    input_data=array([0.0, 200.0, 400.0, 600.0, 800.0, 1000.0]),
+    output_data=array([120.0, 600.0,1200.0, 1800.0, 2500.0, 3200.0]),
+    input_name="iopc",
+    output_name="gdpc",
+)
+
+table_al = TableFunction(
+    input_data=linspace(1900, 2100, 11),
+    output_data=array([9., 10., 11., 13., 16., 20., 24., 26., 27., 27., 27.]) * 1e8,
+    input_name="time",
+    output_name="al",
+)
+
+tables.update({
+    "lei": table_lei,
+    "ei":table_ei,
+    "gdpc":table_gdpc,
+    "al":table_al,
+})
+
+constants.update({
+    "ghup": 4e-9,
+    "uil": 8.2e6,
+})
+
+
 
 def exogenous_array(
     time_array,
@@ -102,54 +125,43 @@ def exogenous_array(
     exo = array([fsafc]).T
     return exo
 
-def compute_abl(ppgr, ghup):
-    return ppgr * ghup
-
 # Définir la fonction objectif
-def compute_ef(abl):
+def compute_ef(al_table, time, uil, abl):
     """
     abl : Absorbtion Land in Gha
     al : Arable Land
     uil : Urban-Industrial Land
     """
-    x_values = linspace(1900,2100,11)
-    al_y = AL
-    al = interpolate_data(
-        linspace(1900, 2100, 1),
-        x_values,
-        al_y,
-        cubic=True
-    )
-
-    uil = full((len(x_values),), 8.2e6)
-
+    al = al_table.interpolate(time)
     ef = (al/1e9 + uil/1e9 + abl)/1.91
-    
+
     return ef
 
-def compute_hwi(gdpi):
+def compute_hwi(lei_table, le, ei_table, gdpc, gdpi):
     """
     lei : life expectancy index
     ei : education index
     gdpi : GDP index
     """
-    lei_y = LEI ; ei_y = EI
-    x_values = linspace(1900,2100,7)
-    lei = interpolate_data(
-        linspace(1900, 2100, 1),
-        x_values,
-        lei_y,
-        cubic=True
-    )
-    ei = interpolate_data(
-        linspace(1900, 2100, 1),
-        x_values,
-        ei_y,
-        cubic=True
-    )
-
+    lei = lei_table.interpolate(le)
+    ei = ei_table.interpolate(gdpc)
     hwi = (lei + ei + gdpi)/3
     return hwi
+
+def compute_gdpc(gdpc_table, iopc):
+    gdpc = gdpc_table.interpolate(iopc)
+    return gdpc
+
+
+def compute_abl(ppgr, ghup):
+    abl = ppgr * ghup
+    return abl
+
+
+def compute_gdpi(gdpc):
+    gdpi = (log(gdpc) - log(24)) / (log(9508) - log(24))
+    return gdpi
+
 
 # Ajouter la fonction objectif à state
 
@@ -167,6 +179,10 @@ class World3Objective(SystemDynamicsModel):
         world3 = merge_systems(
             [Agriculture(), Capital(), Pollution(), Population(), Resource()]
         )
+
+        constants = world3.constants
+        constants.extend(["ghup", "uil"])
+
         exogenous = world3.exogenous
         exogenous.append("fsafc")
 
@@ -176,21 +192,28 @@ class World3Objective(SystemDynamicsModel):
             "ef": compute_ef,
             "hwi": compute_hwi,
             "abl": compute_abl,
+            "gdpi": compute_gdpi,
+            "gdpc":compute_gdpc,
         })
 
         names_to_fullnames = world3.names_to_fullnames
         names_to_fullnames.update({
             "ef": "ecological footprint",
             "hwi": "human welfare index",
+            "abl": "absorption land (Gha)",
+            "gdpi": "GDP index",
+            "gdpc": "GDP per capita",
+            "ghup": "something"
         })
         super().__init__(
             states=world3.states,
-            constants=world3.constants,
+            constants=constants,
             exogenous=exogenous,
             delays=world3.delays,
             outputs=outputs,
             names_to_fullnames=names_to_fullnames,
         )
+
 
 # TODO: adapt it 
 # Finally, make a JAXDiscipline to wrap model simulation from optimization variables
@@ -239,8 +262,8 @@ class SimulationDiscipline(JAXDiscipline):
     
     def simulation(self, input_data):
         fsafc_control_points = input_data["fsafc_control_points"]
-        print("Time control points:", self.__time_control_points)
-        print("fsafc control points", fsafc_control_points)
+        #print("Time control points:", self.__time_control_points)
+        #print("fsafc control points", fsafc_control_points)
 
         exo = exogenous_array(
             self.__time_array,
@@ -262,8 +285,8 @@ class SimulationDiscipline(JAXDiscipline):
             self.__time_final,
             self.__time_step,
         )
-        print("model states:", self.__model.states)
-        print("initial states", self.__initial_state)
+        #print("model states:", self.__model.states)
+        #print("initial states", self.__initial_state)
 
         initial_state_concat = concatenate(
             [atleast_1d(self.__initial_state[s]) for s in self.__model.states]
@@ -274,7 +297,7 @@ class SimulationDiscipline(JAXDiscipline):
         )
         objective = results[self.__objective][-1]
         results["objective"] = objective
-        print("RESULTS:", results)
+        #print("RESULTS:", results)
         return results
 
 def main():
