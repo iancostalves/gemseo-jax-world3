@@ -28,6 +28,7 @@ from gemseo import create_design_space
 from gemseo import create_scenario
 from numpy import array as np_array
 from numpy import ones as np_ones
+from numpy import linspace, full
 
 
 from jax import jit
@@ -65,6 +66,29 @@ from jax_sd.world3.world3 import initial_guess
 from jax_sd.world3.world3 import initial_state
 from jax_sd.world3.world3 import tables
 
+from scipy.interpolate import interp1d
+
+# Tabulated functions for ecological footprint and human welfare index
+LEI = [
+   0,
+   0.16,
+   0.33,
+   0.5,
+   0.67,
+   0.84,
+   1
+]
+EI = [
+   0.0,
+   0.81,
+   0.88,
+   0.92,
+   0.95,
+   0.98,
+   0.99,
+   1.0
+  ]
+AL = np_array([9, 10, 11, 13, 16, 20, 24, 26, 27, 27, 27]) * 1e8
 
 def exogenous_array(
     time_array,
@@ -78,13 +102,54 @@ def exogenous_array(
     exo = array([fsafc]).T
     return exo
 
+def compute_abl(ppgr, ghup):
+    return ppgr * ghup
+
 # Définir la fonction objectif
+def compute_ef(abl):
+    """
+    abl : Absorbtion Land in Gha
+    al : Arable Land
+    uil : Urban-Industrial Land
+    """
+    x_values = linspace(1900,2100,11)
+    al_y = AL
+    al = interpolate_data(
+        linspace(1900, 2100, 1),
+        x_values,
+        al_y,
+        cubic=True
+    )
 
-def compute_ef():
-    pass
+    uil = full((len(x_values),), 8.2e6)
 
-def compute_hwi():
-    pass
+    ef = (al/1e9 + uil/1e9 + abl)/1.91
+    
+    return ef
+
+def compute_hwi(gdpi):
+    """
+    lei : life expectancy index
+    ei : education index
+    gdpi : GDP index
+    """
+    lei_y = LEI ; ei_y = EI
+    x_values = linspace(1900,2100,7)
+    lei = interpolate_data(
+        linspace(1900, 2100, 1),
+        x_values,
+        lei_y,
+        cubic=True
+    )
+    ei = interpolate_data(
+        linspace(1900, 2100, 1),
+        x_values,
+        ei_y,
+        cubic=True
+    )
+
+    hwi = (lei + ei + gdpi)/3
+    return hwi
 
 # Ajouter la fonction objectif à state
 
@@ -110,6 +175,13 @@ class World3Objective(SystemDynamicsModel):
         outputs.update({
             "ef": compute_ef,
             "hwi": compute_hwi,
+            "abl": compute_abl,
+        })
+
+        names_to_fullnames = world3.names_to_fullnames
+        names_to_fullnames.update({
+            "ef": "ecological footprint",
+            "hwi": "human welfare index",
         })
         super().__init__(
             states=world3.states,
@@ -117,7 +189,7 @@ class World3Objective(SystemDynamicsModel):
             exogenous=exogenous,
             delays=world3.delays,
             outputs=outputs,
-            names_to_fullnames=world3.names_to_fullnames,
+            names_to_fullnames=names_to_fullnames,
         )
 
 # TODO: adapt it 
@@ -167,21 +239,31 @@ class SimulationDiscipline(JAXDiscipline):
     
     def simulation(self, input_data):
         fsafc_control_points = input_data["fsafc_control_points"]
+        print("Time control points:", self.__time_control_points)
+        print("fsafc control points", fsafc_control_points)
 
         exo = exogenous_array(
             self.__time_array,
-            fsafc_control_points,
             self.__time_control_points,
+            fsafc_control_points,
             cubic=True,
         )
 
-        # results = self.__model.run_simulation()
+        # results = self.__model.run_simulation(
+        #     time_initial=self.__time_initial,
+        #     time_final=self.__time_final,
+        #     time_step=self.__time_step,
+        #     initial_state=initial_state,
+        #     initial_guess=initial_guess,
+        # )
         solver = EulerSolver(
             jit(self.__model.rhs_as_array),
             self.__time_initial,
             self.__time_final,
             self.__time_step,
         )
+        print("model states:", self.__model.states)
+        print("initial states", self.__initial_state)
 
         initial_state_concat = concatenate(
             [atleast_1d(self.__initial_state[s]) for s in self.__model.states]
@@ -192,7 +274,7 @@ class SimulationDiscipline(JAXDiscipline):
         )
         objective = results[self.__objective][-1]
         results["objective"] = objective
-
+        print("RESULTS:", results)
         return results
 
 def main():
@@ -210,14 +292,14 @@ def main():
     static_inputs.update({name: value for name, value in constants.items()})
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
-    time_control_points = np_array([2020.0, 2030.0, 2040.0, 2050.0, 2060.0, 2070.0, 2080.0, 2090.0, 2100.0]) # TODO: fill
+    time_control_points = np_array([2020.0, 2030.0, 2040.0, 2050.0, 2060.0, 2070.0, 2080.0, 2090.0, 2100.0])
 
     disc = SimulationDiscipline(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
         initial_state=initial_state,
-        initial_guess=initial_guess,
+        #initial_guess=initial_guess,
         static_inputs=static_inputs,
         time_control_points=time_control_points,
     )
@@ -230,8 +312,8 @@ def main():
     design_space.add_variable(
         "fsafc_control_points",
         l_b=0.0*np_ones(time_control_points.shape),
-        u_b=10.0*np_ones(time_control_points.shape),
-        value=5.0*np_ones(time_control_points.shape),
+        u_b=1.0*np_ones(time_control_points.shape),
+        value=0.003*np_ones(time_control_points.shape),
         size=time_control_points.size,
     )
     scenario = create_scenario(
