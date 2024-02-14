@@ -158,25 +158,19 @@ class SimulationDiscipline(JAXDiscipline):
         output_names.extend(["time", "objective"])
         super().__init__(
             function=self.simulation,
-            # TODO: change it
-            input_names=["fsafc_control_points"], # Change here
+            input_names=["fsafc_control_points"],
             output_names=output_names,
-            # TODO: change it
             default_inputs={
-                "fsafc_control_points": np_array([
-                    0.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0 # Change here
-                ]),
+                "fsafc_control_points": np_ones(self.__time_control_points.shape) * 0.004,
             },
         )
     
     def simulation(self, input_data):
-        flow_control_points = input_data["flow_control_points"]
-        temp_control_points = input_data["temp_control_points"]
+        fsafc_control_points = input_data["fsafc_control_points"]
 
         exo = exogenous_array(
             self.__time_array,
-            flow_control_points,
-            temp_control_points,
+            fsafc_control_points,
             self.__time_control_points,
             cubic=True,
         )
@@ -211,18 +205,19 @@ def main():
     time_step = 1.0
 
     # TODO: changements static_inputs et initial_state ?
-        # Set table and constants as static inputs and make output chain
+    # Set table and constants as static inputs and make output chain
     static_inputs = {}
     static_inputs.update({name: value for name, value in constants.items()})
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
-    time_control_points = np_array([]) # TODO: fill
+    time_control_points = np_array([2020.0, 2030.0, 2040.0, 2050.0, 2060.0, 2070.0, 2080.0, 2090.0, 2100.0]) # TODO: fill
 
     disc = SimulationDiscipline(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
         initial_state=initial_state,
+        initial_guess=initial_guess,
         static_inputs=static_inputs,
         time_control_points=time_control_points,
     )
@@ -232,8 +227,8 @@ def main():
     # disc.compile_jit(pre_run=True)
     #
     design_space = create_design_space()
-    design_space.add_variable( # TODO: Change variables to optimise
-        "flow_control_points",
+    design_space.add_variable(
+        "fsafc_control_points",
         l_b=0.0*np_ones(time_control_points.shape),
         u_b=10.0*np_ones(time_control_points.shape),
         value=5.0*np_ones(time_control_points.shape),
