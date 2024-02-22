@@ -44,6 +44,7 @@ from typing import Sequence
 from typing import Union
 
 from gemseo import MDODiscipline
+from gemseo import configure_logger
 from gemseo import create_mda
 from gemseo import generate_coupling_graph
 from gemseo.core.coupling_structure import MDOCouplingStructure
@@ -355,11 +356,13 @@ class SystemDynamicsModel:
         self,
         initial_guess: dict[str, ArrayType],
         time_initial: float,
+        plot_residual_history: bool = True,
+        filepath: str = ".",
     ):
         """Solve first step MDA to find initial state for delay variables."""
         mda = MDAGaussSeidel(
             [self.chain_1st_step],
-            max_mda_iter=50,
+            max_mda_iter=100,
             tolerance=1e-5,  # 1e-4 is enough precision, but 1e-5 has no bumps
             over_relax_factor=0.98,
             grammar_type=MDODiscipline.GrammarType.SIMPLE,
@@ -385,7 +388,7 @@ class SystemDynamicsModel:
         input_data["time"] = np_array([time_initial])
         res = mda.execute(input_data)
         mda.plot_residual_history(
-            save=True, filename="convergence-1st-step.png"
+            save=True, filename=f"{filepath}/convergence-1st-step.png"
         )
         return res
 
