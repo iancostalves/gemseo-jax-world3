@@ -36,7 +36,7 @@ from jax_sd.system_dynamics_model import SystemDynamicsModel
 class TableIFPC(TableFunction):
     """TableFunction for IFPC variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 1601, 200),
@@ -55,28 +55,28 @@ class TableIFPC(TableFunction):
             ),
             input_name="iopc",
             output_name="ifpc",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFIOAA(TableFunction):
     """TableFunction for FIOAA variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 0.5, 1.0, 1.5, 2.0, 2.5]),
             output_data=array([0.4, 0.2, 0.1, 0.025, 0.0, 0.0]),
             input_name="fpc/ifpc",
             output_name="fioaa",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableDCPH(TableFunction):
     """TableFunction for DCPH variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]),
@@ -97,14 +97,14 @@ class TableDCPH(TableFunction):
             ),
             input_name="pal",
             output_name="dcph",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLYMC(TableFunction):
     """TableFunction for LYMC variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 1001, 40),
@@ -140,42 +140,42 @@ class TableLYMC(TableFunction):
             ),
             input_name="aiph",
             output_name="lymc",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLYMAP(TableFunction):
     """TableFunction for LYMAP variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 10.0, 20.0, 30.0]),
             output_data=array([1.0, 1.0, 0.7, 0.4]),
             input_name="io/io70",
             output_name="lymap",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFIALD(TableFunction):
     """TableFunction for FIALD variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]),
             output_data=array([0.0, 0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 0.95, 1.0]),
             input_name="mpld/mpai",
             output_name="fiald",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableMLYMC(TableFunction):
     """TableFunction for MLYMC variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 601, 40),
@@ -201,14 +201,14 @@ class TableMLYMC(TableFunction):
             ),
             input_name="aiph",
             output_name="mlymc",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLLMY(TableFunction):
     """TableFunction for LLMY variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]),
@@ -217,14 +217,14 @@ class TableLLMY(TableFunction):
             ),
             input_name="ly/ilf",
             output_name="llmy",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableUILPC(TableFunction):
     """TableFunction for UILPC variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 1601, 200),
@@ -233,49 +233,49 @@ class TableUILPC(TableFunction):
             ),
             input_name="iopc",
             output_name="uilpc",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLFDR(TableFunction):
     """TableFunction for LFDR variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 10.0, 20.0, 30.0]),
             output_data=array([0, 0.1, 0.3, 0.5]),
             input_name="ppolx",
             output_name="lfdr",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLFRT(TableFunction):
     """TableFunction for LFRT variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 0.02, 0.04, 0.06, 0.08, 0.1]),
             output_data=array([20.0, 13.0, 8.0, 4.0, 2.0, 2.0]),
             input_name="falm",
             output_name="lfrt",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFALM(TableFunction):
     """TableFunction for FALM variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 1.0, 2.0, 3.0, 4.0]),
             output_data=array([0.0, 0.04, 0.07, 0.09, 0.1]),
             input_name="pfr",
             output_name="falm",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
@@ -522,18 +522,18 @@ constants = {
 }
 exogenous = ["pop", "io", "iopc", "ppolx"]
 tables = {
-    "ifpc": TableIFPC(),
-    "fioaa": TableFIOAA(),
-    "dcph": TableDCPH(),
-    "lymc": TableLYMC(),
-    "lymap": TableLYMAP(),
-    "fiald": TableFIALD(),
-    "mlymc": TableMLYMC(),
-    "llmy": TableLLMY(),
-    "uilpc": TableUILPC(),
-    "lfdr": TableLFDR(),
-    "lfrt": TableLFRT(),
-    "falm": TableFALM(),
+    "ifpc": TableIFPC(cubic=True),
+    "fioaa": TableFIOAA(cubic=True),
+    "dcph": TableDCPH(cubic=True),
+    "lymc": TableLYMC(cubic=True),
+    "lymap": TableLYMAP(cubic=True),
+    "fiald": TableFIALD(cubic=True),
+    "mlymc": TableMLYMC(cubic=True),
+    "llmy": TableLLMY(cubic=True),
+    "uilpc": TableUILPC(cubic=True),
+    "lfdr": TableLFDR(cubic=True),
+    "lfrt": TableLFRT(cubic=True),
+    "falm": TableFALM(cubic=True),
 }
 delays = {"cai_delay": Delay(1, "cai", "ai"), "fr_delay": Delay(1, "fr", "pfr")}
 outputs = {

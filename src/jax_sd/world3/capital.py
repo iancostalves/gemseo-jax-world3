@@ -36,7 +36,7 @@ from jax_sd.system_dynamics_model import SystemDynamicsModel
 class TableFIOACV(TableFunction):
     """TableFunction for FIOACV variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 2.1, 0.2),
@@ -45,14 +45,14 @@ class TableFIOACV(TableFunction):
             ),
             input_name="iopc/iopcd",
             output_name="fioacv",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableISOPC(TableFunction):
     """TableFunction for ISOPC variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 1601, 200),
@@ -61,77 +61,77 @@ class TableISOPC(TableFunction):
             ),
             input_name="iopc",
             output_name="isopc",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFIOAS(TableFunction):
     """TableFunction for FIOAS variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 0.5, 1.0, 1.5, 2.0]),
             output_data=array([0.3, 0.2, 0.1, 0.05, 0.0]),
             input_name="sopc/isopc",
             output_name="fioas",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableJPICU(TableFunction):
     """TableFunction for JPICU variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(50, 801, 150),
             output_data=array([0.00037, 0.00018, 0.00012, 9e-05, 7e-05, 6e-05]),
             input_name="iopc",
             output_name="jpicu",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableJPSCU(TableFunction):
     """TableFunction for JPSCU variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(50, 801, 150),
             output_data=array([0.0011, 0.0006, 0.00035, 0.0002, 0.00015, 0.00015]),
             input_name="sopc",
             output_name="jpscu",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableJPH(TableFunction):
     """TableFunction for JPH variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(2, 31, 4),
             output_data=array([2.0, 0.5, 0.4, 0.3, 0.27, 0.24, 0.2, 0.2]),
             input_name="aiph",
             output_name="jph",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableCUF(TableFunction):
     """TableFunction for CUF variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(1, 12, 2),
             output_data=array([1.0, 0.9, 0.7, 0.3, 0.1, 0.1]),
             input_name="lufd",
             output_name="cuf",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
@@ -313,13 +313,13 @@ constants = {
 }
 exogenous = ["aiph", "al", "pop", "p2", "p3", "fcaor", "fioaa"]
 tables = {
-    "fioacv": TableFIOACV(),
-    "isopc": TableISOPC(),
-    "fioas": TableFIOAS(),
-    "jpicu": TableJPICU(),
-    "jpscu": TableJPSCU(),
-    "jph": TableJPH(),
-    "cuf": TableCUF(),
+    "fioacv": TableFIOACV(cubic=True),
+    "isopc": TableISOPC(cubic=True),
+    "fioas": TableFIOAS(cubic=True),
+    "jpicu": TableJPICU(cubic=True),
+    "jpscu": TableJPSCU(cubic=True),
+    "jph": TableJPH(cubic=True),
+    "cuf": TableCUF(cubic=True),
 }
 delays = {"luf_delay": Delay(1, "luf", "lufd")}
 outputs = {

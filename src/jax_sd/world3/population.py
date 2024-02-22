@@ -37,77 +37,77 @@ from jax_sd.system_dynamics_model import SystemDynamicsModel
 class TableM1(TableFunction):
     """TableFunction for M1 variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(20, 81, 10),
             output_data=array([0.0567, 0.0366, 0.0243, 0.0155, 0.0082, 0.0023, 0.001]),
             input_name="le",
             output_name="m1",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableM2(TableFunction):
     """TableFunction for M2 variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(20, 81, 10),
             output_data=array([0.0266, 0.0171, 0.011, 0.0065, 0.004, 0.0016, 0.0008]),
             input_name="le",
             output_name="m2",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableM3(TableFunction):
     """TableFunction for M3 variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(20, 81, 10),
             output_data=array([0.0562, 0.0373, 0.0252, 0.0171, 0.0118, 0.0083, 0.006]),
             input_name="le",
             output_name="m3",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableM4(TableFunction):
     """TableFunction for M4 variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(20, 81, 10),
             output_data=array([0.13, 0.11, 0.09, 0.07, 0.06, 0.05, 0.04]),
             input_name="le",
             output_name="m4",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLMF(TableFunction):
     """TableFunction for LMF variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 5.1, 1.0),
             output_data=array([0, 1, 1.2, 1.3, 1.35, 1.4]),
             input_name="fr",
             output_name="lmf",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableHSAPC(TableFunction):
     """TableFunction for HSAPC variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 2001, 250),
@@ -116,70 +116,70 @@ class TableHSAPC(TableFunction):
             ),
             input_name="sopc",
             output_name="hsapc",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLMHS1(TableFunction):
     """TableFunction for LMHS1 variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 101, 20),
             output_data=array([1, 1.1, 1.4, 1.6, 1.7, 1.8]),
             input_name="ehspc",
             output_name="lmhs1",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLMHS2(TableFunction):
     """TableFunction for LMHS2 variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 101, 20),
             output_data=array([1, 1.4, 1.6, 1.8, 1.95, 2.0]),
             input_name="ehspc",
             output_name="lmhs2",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFPU(TableFunction):
     """TableFunction for FPU variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 16000000000.1, 2000000000.0),
             output_data=array([0, 0.2, 0.4, 0.5, 0.58, 0.65, 0.72, 0.78, 0.8]),
             input_name="pop",
             output_name="fpu",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableCMI(TableFunction):
     """TableFunction for CMI variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 1601, 200),
             output_data=array([0.5, 0.05, -0.1, -0.08, -0.02, 0.05, 0.1, 0.15, 0.2]),
             input_name="iopc",
             output_name="cmi",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableLMP(TableFunction):
     """TableFunction for LMP variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 101, 10),
@@ -188,91 +188,91 @@ class TableLMP(TableFunction):
             ),
             input_name="ppolx",
             output_name="lmp",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFM(TableFunction):
     """TableFunction for FM variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 81, 10),
             output_data=array([0, 0.2, 0.4, 0.6, 0.8, 0.9, 1.0, 1.05, 1.1]),
             input_name="le",
             output_name="fm",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableCMPLE(TableFunction):
     """TableFunction for CMPLE variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 81, 10),
             output_data=array([3, 2.1, 1.6, 1.4, 1.3, 1.2, 1.1, 1.05, 1.0]),
             input_name="ple",
             output_name="cmple",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableSFSN(TableFunction):
     """TableFunction for SFSN variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 801, 200),
             output_data=array([1.25, 1, 0.9, 0.8, 0.75]),
             input_name="diopc",
             output_name="sfsn",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFRSN(TableFunction):
     """TableFunction for FRSN variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(-0.2, 0.21, 0.1),
             output_data=array([0.5, 0.6, 0.7, 0.85, 1.0]),
             input_name="fie",
             output_name="frsn",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFCEV(TableFunction):
     """TableFunction for FCEV variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 3.1, 0.5),
             output_data=array([0.75, 0.85, 0.9, 0.95, 0.98, 0.99, 1]),
             input_name="fcfpc",
             output_name="fcev",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TableFSAFC(TableFunction):
     """TableFunction for FSAFC variable."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=arange(0, 11, 2),
             output_data=array([0, 0.005, 0.015, 0.025, 0.03, 0.035]),
             input_name="nfc",
             output_name="fsafc",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
@@ -637,23 +637,23 @@ constants = {
 }
 exogenous = ["iopc", "ppolx", "sopc", "fr"]
 tables = {
-    "m1": TableM1(),
-    "m2": TableM2(),
-    "m3": TableM3(),
-    "m4": TableM4(),
-    "lmf": TableLMF(),
-    "hsapc": TableHSAPC(),
-    "lmhs1": TableLMHS1(),
-    "lmhs2": TableLMHS2(),
-    "fpu": TableFPU(),
-    "cmi": TableCMI(),
-    "lmp": TableLMP(),
-    "fm": TableFM(),
-    "cmple": TableCMPLE(),
-    "sfsn": TableSFSN(),
-    "frsn": TableFRSN(),
-    "fcev": TableFCEV(),
-    "fsafc": TableFSAFC(),
+    "m1": TableM1(cubic=True),
+    "m2": TableM2(cubic=True),
+    "m3": TableM3(cubic=True),
+    "m4": TableM4(cubic=True),
+    "lmf": TableLMF(cubic=True),
+    "hsapc": TableHSAPC(cubic=True),
+    "lmhs1": TableLMHS1(cubic=True),
+    "lmhs2": TableLMHS2(cubic=True),
+    "fpu": TableFPU(cubic=True),
+    "cmi": TableCMI(cubic=True),
+    "lmp": TableLMP(cubic=True),
+    "fm": TableFM(cubic=True),
+    "cmple": TableCMPLE(cubic=True),
+    "sfsn": TableSFSN(cubic=True),
+    "frsn": TableFRSN(cubic=True),
+    "fcev": TableFCEV(cubic=True),
+    "fsafc": TableFSAFC(cubic=True),
 }
 delays = {
     "le_delay": Delay(3, "le", "ple"),

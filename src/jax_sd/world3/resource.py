@@ -33,7 +33,7 @@ from jax_sd.system_dynamics_model import SystemDynamicsModel
 class TableFCAOR(TableFunction):
     """Fraction of capital allocated to obtaining resource TableFunction."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]),
@@ -42,14 +42,14 @@ class TableFCAOR(TableFunction):
             ),
             input_name="nrfr",
             output_name="fcaor",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
 class TablePCRUM(TableFunction):
     """Fraction of capital allocated to obtaining resource TableFunction."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array(
@@ -58,7 +58,7 @@ class TablePCRUM(TableFunction):
             output_data=array([0.0, 0.85, 2.6, 4.4, 5.4, 6.2, 6.8, 7.0, 7.0]),
             input_name="iopc",
             output_name="pcrum",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
@@ -98,7 +98,7 @@ def compute_nr_rate(nrur):
 states = ["nr"]
 constants = {"nri": 1e12, "nruf": 1.0}
 exogenous = ["iopc", "pop"]
-tables = {"fcaor": TableFCAOR(), "pcrum": TablePCRUM()}
+tables = {"fcaor": TableFCAOR(cubic=True), "pcrum": TablePCRUM(cubic=True)}
 delays = {}
 outputs = {
     "nrfr": compute_nrfr,

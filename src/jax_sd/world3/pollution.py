@@ -34,14 +34,14 @@ from jax_sd.system_dynamics_model import SystemDynamicsModel
 class TableAHLM(TableFunction):
     """Assimilation half-life multiplier TableFunction."""
 
-    def __init__(self):
+    def __init__(self, cubic=False):
         """Initialize TableFunction."""
         super().__init__(
             input_data=array([1.0, 251.0, 501.0, 751.0, 1001.0]),
             output_data=array([1.0, 11.0, 21.0, 31.0, 41.0]),
             input_name="ppolx",
             output_name="ahlm",
-            interpolation_kind="linear",
+            cubic=cubic,
         )
 
 
@@ -119,7 +119,7 @@ constants = {
     "pptd": 20.0,
 }
 exogenous = ["pcrum", "pop", "aiph", "al"]
-tables = {"ahlm": TableAHLM()}
+tables = {"ahlm": TableAHLM(cubic=True)}
 delays = {"ppgr_delay": Delay(3, "ppgr", "ppapr")}
 outputs = {
     "ppolx": compute_ppolx,
@@ -178,41 +178,3 @@ class Pollution(SystemDynamicsModel):
             outputs=outputs,
             names_to_fullnames=names_to_fullnames,
         )
-
-    # def rhs(self, time, state):
-    #     """Pollution RHS."""
-    #     # Unpack states
-    #     ppol = state[0]
-    #     ppgr_delay = state[1:4]
-    #
-    #     # Interpolate exogenous at t=time
-    #     pcrum = self.exogenous_timetables["pcrum"].interpolate(time)
-    #     pop = self.exogenous_timetables["pop"].interpolate(time)
-    #     aiph = self.exogenous_timetables["aiph"].interpolate(time)
-    #     al = self.exogenous_timetables["al"].interpolate(time)
-    #
-    #     # Compute outputs
-    #     ppolx = compute_ppolx(ppol, self.constants["ppol70"])
-    #     ppgio = compute_ppgio(
-    #         self.constants["frpm"],
-    #         self.constants["imef"],
-    #         self.constants["imti"],
-    #         pcrum,
-    #         pop,
-    #     )
-    #     ppgao = compute_ppgao(self.constants["fipm"], self.constants["amti"], aiph, al)
-    #     ppgr = compute_ppgr(self.constants["ppgf"], ppgio, ppgao)
-    #     ahlm = compute_ahlm(ppolx, self.table_functions["ahlm"])
-    #     ahl = compute_ahl(self.constants["ahl70"], ahlm)
-    #     ppapr = compute_ppapr(ppgr_delay)
-    #     ppasr = compute_ppasr(ppol, ahl)
-    #
-    #     # Compute rates
-    #     ppol_rate = compute_ppol_rate(ppapr, ppasr)
-    #     ppgr_delay_rate = compute_ppgr_delay_rate(
-    #         ppgr_delay, ppgr, self.constants["pptd"], self.delays["ppgr"]
-    #     )
-    #
-    #     return array(
-    #         [ppol_rate, ppgr_delay_rate[0], ppgr_delay_rate[1], ppgr_delay_rate[2]]
-    #     )
