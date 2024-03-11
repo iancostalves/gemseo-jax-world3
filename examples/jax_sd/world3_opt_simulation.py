@@ -382,17 +382,22 @@ def main():
 
     plot_data = "fsafc"
     years = list(range(int(time_initial), int(time_final)+1))
+    
+    print(result_opt[plot_data])
 
     plt.plot(years, result_opt[plot_data], label=f"{plot_data}_opt")
     plt.xlabel("Années")
     plt.title(f"Fonction objectif: '{objective_name}'")
     plt.legend()
-    plt.savefig(f"{plot_data}_opt.png")
+    plt.savefig(f"{plot_data}_opt_{objective_name}.png")
 
     return result_opt
     
 
 if __name__ == "__main__":
     res = main()
+    import pickle
+    with open("file.pickle", "wb") as f:
+        pickle.dump(res, f)
 
     plt.plot()
