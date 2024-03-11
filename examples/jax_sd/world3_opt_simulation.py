@@ -292,7 +292,7 @@ class SimulationDiscipline(JAXDiscipline):
             self.__time_array,
             self.__time_control_points,
             fsafc_control_points,
-            cubic=True,
+            cubic=False
         )
 
         # results = self.__model.run_simulation(
