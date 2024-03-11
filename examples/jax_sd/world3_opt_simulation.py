@@ -30,6 +30,8 @@ from numpy import array as np_array
 from numpy import ones as np_ones
 from numpy import linspace, full
 
+import json
+
 
 from jax import jit
 from jax import vmap
@@ -333,11 +335,16 @@ def main():
 
     time_control_points = np_array([2020.0, 2030.0, 2040.0, 2050.0, 2060.0, 2070.0, 2080.0, 2090.0, 2100.0])
 
+    with open('initial_2020_dict.json') as f:
+        initial_2020_dict = json.load(f)
+
+
     disc = SimulationDiscipline(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
-        initial_state=initial_state,
+       # initial_state=initial_state,
+        initial_state = initial_2020_dict,
         static_inputs=static_inputs,
         time_control_points=time_control_points,
         objective=objective_name
