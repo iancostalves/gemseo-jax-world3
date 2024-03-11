@@ -127,7 +127,27 @@ def exogenous_array(
     exo = array([fsafc]).T
     return exo
 
-# Définir la fonction objectif
+# interpolation cubic ou non tronquée en fonction de lower et upper bound
+def truncated_exogenous_array(
+    time_array,
+    time_control_points,
+    fsafc_control_points,
+    cubic=True,
+    lower_bound=None,
+    upper_bound=None,
+):
+
+    interpolated_values = exogenous_array(time_array, time_control_points, fsafc_control_points, cubic)
+
+    if lower_bound is not None:
+        interpolated_values = maximum(interpolated_values, lower_bound)
+
+    if upper_bound is not None:
+        interpolated_values = minimum(interpolated_values, upper_bound)
+
+    return interpolated_values
+
+
 def compute_ef(al_table, time, uil, abl):
     """
     abl : Absorbtion Land in Gha
@@ -263,7 +283,7 @@ class SimulationDiscipline(JAXDiscipline):
         #print("Time control points:", self.__time_control_points)
         #print("fsafc control points", fsafc_control_points)
 
-        exo = exogenous_array(
+        exo = truncated_exogenous_array(
             self.__time_array,
             self.__time_control_points,
             fsafc_control_points,
