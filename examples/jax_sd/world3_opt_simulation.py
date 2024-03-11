@@ -156,6 +156,8 @@ def compute_ef(al_table, time, uil, abl):
     abl : Absorbtion Land in Gha
     al : Arable Land
     uil : Urban-Industrial Land
+
+    p292-293 in LTG 30yr update
     """
     al = al_table.interpolate(time)
     ef = (al/1e9 + uil/1e9 + abl)/1.91
@@ -225,7 +227,7 @@ class World3Objective(SystemDynamicsModel):
             "abl": "absorption land (Gha)",
             "gdpi": "GDP index",
             "gdpc": "GDP per capita",
-            "ghup": "something"
+            "ghup": "Gha per unit of pollution"
         })
         super().__init__(
             states=world3.states,
