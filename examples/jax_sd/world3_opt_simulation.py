@@ -68,7 +68,7 @@ from jax_sd.world3.resource import Resource, tables as res_tables, constants as 
 
 from jax_sd.world3.world3 import constants
 from jax_sd.world3.world3 import initial_guess
-from jax_sd.world3.world3 import initial_state
+from jax_sd.world3.world3 import initial_state as initial_state_1900
 from jax_sd.world3.world3 import tables
 
 from scipy.interpolate import interp1d
@@ -130,7 +130,7 @@ def exogenous_array(
     exo = array([fsafc]).T
     return exo
 
-# interpolation cubic ou non tronquée en fonction de lower et upper bound
+# interpolation cubique (ou non) tronquée en fonction de lower et upper bound
 def truncated_exogenous_array(
     time_array,
     time_control_points,
@@ -172,7 +172,7 @@ def compute_hwi(lei_table, le, ei_table, gdpc, gdpi):
     """
     lei = lei_table.interpolate(le)
     ei = ei_table.interpolate(gdpc)
-    hwi = -(lei + ei + gdpi)/3 # a minus is needed if used as objective function because GEMSEO minimize it
+    hwi = (lei + ei + gdpi)/3
     return hwi
 
 def compute_gdpc(gdpc_table, iopc):
@@ -203,6 +203,9 @@ class World3Objective(SystemDynamicsModel):
         world3 = merge_systems(
             [Agriculture(), Capital(), Pollution(), Population(), Resource()]
         )
+
+        # Ajout des différentes constants et outputs pour la définition de ef et hwi
+        # et modification de output pour rendre fsafc exogène
 
         constants = world3.constants
         constants.extend(["ghup", "uil"])
@@ -282,26 +285,21 @@ class SimulationDiscipline(JAXDiscipline):
                 "fsafc_control_points": np_ones(self.__time_control_points.shape) * 0.004,
             },
         )
-    
+
     def simulation(self, input_data):
         fsafc_control_points = input_data["fsafc_control_points"]
-        #print("Time control points:", self.__time_control_points)
-        #print("fsafc control points", fsafc_control_points)
-
+        # NOTE:
+        # des choix analysés: cubique, cubique troncqué, linéaire
+        # on fait le choix ici du linéaire
         exo = truncated_exogenous_array(
             self.__time_array,
             self.__time_control_points,
             fsafc_control_points,
-            cubic=False
+            cubic=False,
+            lower_bound=None,
+            upper_bound=None,
         )
 
-        # results = self.__model.run_simulation(
-        #     time_initial=self.__time_initial,
-        #     time_final=self.__time_final,
-        #     time_step=self.__time_step,
-        #     initial_state=initial_state,
-        #     initial_guess=initial_guess,
-        # )
         solver = EulerSolver(
             jit(self.__model.rhs_as_array),
             self.__time_initial,
@@ -316,9 +314,18 @@ class SimulationDiscipline(JAXDiscipline):
         results = vmap(self.__model.compute_timestep)(
             solver.time_vector, state, exo
         )
-        objective = norm(results[self.__objective])
+
+        ### NOTE:
+        # Dans le cas ou l'on veut maximier plutot que minimiser une fonction objectif (par ex hwi)
+        # il faut alors minimiser l'opposé d'où le moins ici
+        # On peut aussi vouloir utiliser une norme 1 plutot qu'une norme 2 pour eviter le desequilibre
+        # entre valeurs grandes et petites: |(5,3)|_1 = |(4,4)|_1 mais |(5,3)|_2 > |(4,4)|_2
+
+        objective = -norm(results[self.__objective], ord=1) # pour hwi
+        # objective = norm(results[self.__objective]) # pour ef
+
         results["objective"] = objective
-        #print("RESULTS:", results)
+
         return results
 
 def main():
@@ -326,37 +333,50 @@ def main():
 
     if not os.path.isdir("./world3_opt"):
         os.mkdir("./world3_opt")
-    time_initial = 2020.0
+
+    time_initial = 1900.0
     time_final = 2100.0
     time_step = 1.0
-    objective_name = "ef"
+    # NOTE: choix de l'output à max ou min
+    objective_name = "hwi"
 
     # Set table and constants as static inputs and make output chain
     static_inputs = {}
     static_inputs.update({name: value for name, value in constants.items()})
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
-    time_control_points = np_array([2020.0, 2030.0, 2040.0, 2050.0, 2060.0, 2070.0, 2080.0, 2090.0, 2100.0])
-
     with open('initial_2020_dict.json') as f:
-        initial_2020_dict = json.load(f)
+        initial_state_2020 = json.load(f)
 
+    # NOTE:
+    # choix des points de controles pour GEMSEO
+    # trop de points peuvent mener à une instabilité du schéma d'intégration,
+    # trop peu rend l'optim imprécise
+    # points de controles depuis 2020 ou 1900, tous les 10 ans (à faire correspondre à time initial et initial_state)
+
+    # NOTE:
+    # attention à utiliser le bon initial state en fonction de time initial
+    if time_initial == 1900.0:
+        time_control_points = np_array([1900.0, 1910.0, 1920.0, 1930.0, 1940.0, 1950.0, 1960.0, 1970.0, 1980.0, 1990.0, 2000.0, 2010.0, 2020.0,  2030.0, 2040.0, 2050.0, 2060.0, 2070.0, 2080.0, 2090.0, 2100.0])
+        initial_state = initial_state_1900
+    elif time_initial == 2020.0:
+        time_control_points = np_array([2020.0, 2030.0, 2040.0, 2050.0, 2060.0, 2070.0, 2080.0, 2090.0, 2100.0])
+        initial_state = initial_state_2020
+    else:
+        print(f"pas de initial state pour initial time='{time_initial}' !")
+        exit(1)
 
     disc = SimulationDiscipline(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
-       # initial_state=initial_state,
-        initial_state = initial_2020_dict,
+        initial_state=initial_state,
         static_inputs=static_inputs,
         time_control_points=time_control_points,
         objective=objective_name
     )
-    
     disc.add_differentiated_outputs(["objective"])
-    # print(disc.default_inputs)
-    # disc.compile_jit(pre_run=True)
-    #
+
     design_space = create_design_space()
     design_space.add_variable(
         "fsafc_control_points",
@@ -380,10 +400,12 @@ def main():
     }
     result_opt = disc.simulation(input_opt)
 
+    # nom de la valeur optimisée (en realité deja choisie bien avant dans design_space et World3Objective)
     plot_data = "fsafc"
     years = list(range(int(time_initial), int(time_final)+1))
-    
-    print(result_opt[plot_data])
+
+    # Print et plot la valeur optimisée
+    print(f"{plot_data}:", result_opt[plot_data])
 
     plt.plot(years, result_opt[plot_data], label=f"{plot_data}_opt")
     plt.xlabel("Années")
@@ -392,11 +414,12 @@ def main():
     plt.savefig(f"{plot_data}_opt_{objective_name}.png")
 
     return result_opt
-    
+
 
 if __name__ == "__main__":
     res = main()
     import pickle
+    # sérialisation des données resulatntes de l'optim
     with open("file.pickle", "wb") as f:
         pickle.dump(res, f)
 
