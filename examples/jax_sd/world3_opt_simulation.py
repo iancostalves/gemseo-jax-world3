@@ -40,9 +40,10 @@ from jax.numpy import atleast_1d
 from jax.numpy import concatenate
 from jax.numpy import power
 from jax.numpy import log
-from matplotlib.pyplot import close
-from matplotlib.pyplot import savefig
-from matplotlib.pyplot import subplots
+from jax.numpy import maximum
+from jax.numpy import minimum
+
+from matplotlib import pyplot as plt
 
 from gemseo_jax.auto_jax_discipline import AutoJAXDiscipline
 from gemseo_jax.jax_discipline import JAXDiscipline
@@ -112,7 +113,8 @@ constants.update({
 })
 
 
-
+# interpolation du tableau fsafc_control_points (d'abscisse time_control_points) en les points time_array
+# cubic = False => linear
 def exogenous_array(
     time_array,
     time_control_points,
@@ -145,7 +147,7 @@ def compute_hwi(lei_table, le, ei_table, gdpc, gdpi):
     """
     lei = lei_table.interpolate(le)
     ei = ei_table.interpolate(gdpc)
-    hwi = (lei + ei + gdpi)/3
+    hwi = -(lei + ei + gdpi)/3 # a minus is needed if used as objective function because GEMSEO minimize it
     return hwi
 
 def compute_gdpc(gdpc_table, iopc):
@@ -163,9 +165,6 @@ def compute_gdpi(gdpc):
     return gdpi
 
 
-# Ajouter la fonction objectif à state
-
-# Ajouter des valeurs aux différents paramètres de world3
 
 class World3Objective(SystemDynamicsModel):
     """World3 model as a SystemDynamicsModel.
@@ -215,7 +214,6 @@ class World3Objective(SystemDynamicsModel):
         )
 
 
-# TODO: adapt it 
 # Finally, make a JAXDiscipline to wrap model simulation from optimization variables
 class SimulationDiscipline(JAXDiscipline):
 
@@ -227,7 +225,7 @@ class SimulationDiscipline(JAXDiscipline):
         initial_state,
         static_inputs,
         time_control_points,
-        objective="ef",
+        objective,
     ):
         self.__objective = objective
 
@@ -285,8 +283,6 @@ class SimulationDiscipline(JAXDiscipline):
             self.__time_final,
             self.__time_step,
         )
-        #print("model states:", self.__model.states)
-        #print("initial states", self.__initial_state)
 
         initial_state_concat = concatenate(
             [atleast_1d(self.__initial_state[s]) for s in self.__model.states]
@@ -308,8 +304,8 @@ def main():
     time_initial = 2020.0
     time_final = 2100.0
     time_step = 1.0
+    objective_name = "ef"
 
-    # TODO: changements static_inputs et initial_state ?
     # Set table and constants as static inputs and make output chain
     static_inputs = {}
     static_inputs.update({name: value for name, value in constants.items()})
@@ -322,9 +318,9 @@ def main():
         time_final=time_final,
         time_step=time_step,
         initial_state=initial_state,
-        #initial_guess=initial_guess,
         static_inputs=static_inputs,
         time_control_points=time_control_points,
+        objective=objective_name
     )
     
     disc.add_differentiated_outputs(["objective"])
@@ -351,8 +347,20 @@ def main():
         for input_name in disc.input_names
     }
     result_opt = disc.simulation(input_opt)
-    # plot_world3_results(result_opt, "./world3_opt")
+
+    plot_data = "fsafc"
+    years = list(range(int(time_initial), int(time_final)+1))
+
+    plt.plot(years, result_opt[plot_data], label=f"{plot_data}_opt")
+    plt.xlabel("Années")
+    plt.title(f"Fonction objectif: '{objective_name}'")
+    plt.legend()
+    plt.savefig(f"{plot_data}_opt.png")
+
+    return result_opt
     
 
 if __name__ == "__main__":
-    main()
+    res = main()
+
+    plt.plot()
