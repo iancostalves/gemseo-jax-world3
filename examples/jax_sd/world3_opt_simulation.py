@@ -44,6 +44,7 @@ from jax.numpy import power
 from jax.numpy import log
 from jax.numpy import maximum
 from jax.numpy import minimum
+from jax.numpy.linalg import norm
 
 from matplotlib import pyplot as plt
 
@@ -313,7 +314,7 @@ class SimulationDiscipline(JAXDiscipline):
         results = vmap(self.__model.compute_timestep)(
             solver.time_vector, state, exo
         )
-        objective = results[self.__objective][-1]
+        objective = norm(results[self.__objective])
         results["objective"] = objective
         #print("RESULTS:", results)
         return results
