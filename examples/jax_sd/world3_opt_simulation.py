@@ -368,7 +368,9 @@ def main():
     scenario = create_scenario(
         [disc], "MDF", "objective", design_space, grammar_type=disc.grammar_type
     )
-    scenario_params = {"max_iter": 100, "algo": "L-BFGS-B"}
+    scenario_params = {"max_iter": 100, "algo": "L-BFGS-B","algo_options" : {"xtol_rel" : 1e-4 , "ftol_rel" : 1e-6}}
+    #scenario_params = {"max_iter": 100, "algo": "L-BFGS-B"}
+
     scenario.execute(input_data=scenario_params)
 
     # Plot optimal solution
