@@ -313,13 +313,13 @@ constants = {
 }
 exogenous = ["aiph", "al", "pop", "p2", "p3", "fcaor", "fioaa"]
 tables = {
-    "fioacv": TableFIOACV(),
-    "isopc": TableISOPC(),
-    "fioas": TableFIOAS(),
-    "jpicu": TableJPICU(),
-    "jpscu": TableJPSCU(),
-    "jph": TableJPH(),
-    "cuf": TableCUF(),
+    "fioacv": TableFIOACV(cubic=True),
+    "isopc": TableISOPC(cubic=True),
+    "fioas": TableFIOAS(cubic=True),
+    "jpicu": TableJPICU(cubic=True),
+    "jpscu": TableJPSCU(cubic=True),
+    "jph": TableJPH(cubic=True),
+    "cuf": TableCUF(cubic=True),
 }
 delays = {"luf_delay": Delay(1, "luf", "lufd")}
 outputs = {

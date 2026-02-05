@@ -47,8 +47,9 @@ from pyworld3.world3 import World3 as PyWorld3
 def main():
     configure_logger()
 
-    if not os.path.isdir("./world3"):
-        os.mkdir("./world3")
+    if not os.path.isdir("./world3_cubic"):
+        os.mkdir("./world3_cubic")
+        os.mkdir("./world3_cubic/outputs")
         os.mkdir("./world3/outputs")
     time_initial = 1900.0
     time_final = 2100.0
@@ -63,13 +64,17 @@ def main():
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
     model.make_output_chain(
         static_inputs=static_inputs,
-        plot_coupling_graph=True,
+        plot_coupling_graph=False,
     )
 
     # Run 1st step MDA
     # Note: this is done with GEMSEO, so its not JAX-able !
     initial_guess.update(initial_state)
-    results_1st_step = model.first_step_delays(initial_guess, time_initial)
+    model.chain_1st_step.compile_jit(pre_run=False)
+    results_1st_step = model.first_step_delays(
+        initial_guess, time_initial,
+        plot_residual_history=True, filepath="./world3_cubic",
+    )
     initial_state.update(
         {
             delay: results_1st_step[delay_obj.input_name] * ones(
@@ -78,6 +83,7 @@ def main():
             for delay, delay_obj in model.delays.items()
         }
     )
+    # todo differencier la 1er MDA
 
     # Run simulation and store results
     solve = model.run_simulation
@@ -165,7 +171,7 @@ def main():
                 label="pyworld3",
             )
             ax.legend(loc="upper left")
-            savefig(f"./world3/outputs/{output_name}.png")
+            savefig(f"./world3_cubic/outputs/{output_name}.png")
             close(fig)
 
 

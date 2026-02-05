@@ -119,7 +119,7 @@ constants = {
     "pptd": 20.0,
 }
 exogenous = ["pcrum", "pop", "aiph", "al"]
-tables = {"ahlm": TableAHLM()}
+tables = {"ahlm": TableAHLM(cubic=True)}
 delays = {"ppgr_delay": Delay(3, "ppgr", "ppapr")}
 outputs = {
     "ppolx": compute_ppolx,
