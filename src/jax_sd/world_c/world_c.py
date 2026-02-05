@@ -27,7 +27,7 @@ from jax.numpy import array
 from jax_sd.system_dynamics_model import merge_systems
 from jax_sd.system_dynamics_model import SystemDynamicsModel
 
-from jax_sd.world3.world3 import tables as w3_tables, initial_guess as w3_initial_guess, initial_state as w3_initial_state
+from jax_sd.world3.world3 import tables as w3_tables
 from jax_sd.world3.agriculture import Agriculture, constants as agr_constants
 from jax_sd.world3.population import Population, constants as pop_constants
 from jax_sd.world3.resource import Resource, constants as res_constants
@@ -114,7 +114,7 @@ state_sizes = {
 class WorldC(SystemDynamicsModel):
     """World-C model as a SystemDynamicsModel.
 
-    Made from the merge of World3 sectors (Agriculture, Capital, Pollution, Population, 
+    Made from the merge of World3 sectors (Agriculture, Capital, Pollution, Population,
     Resource) enhanced with DICE climate sectors (Emissions, GHGForcing, Temperature).
     """
 

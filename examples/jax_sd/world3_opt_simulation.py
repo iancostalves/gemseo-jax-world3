@@ -28,7 +28,7 @@ from gemseo import create_design_space
 from gemseo import create_scenario
 from numpy import array as np_array
 from numpy import ones as np_ones
-from numpy import linspace, full
+from numpy import linspace
 
 import json
 
@@ -91,7 +91,7 @@ table_ei = TableFunction(
 
 table_gdpc = TableFunction(
     input_data=array([0.0, 200.0, 400.0, 600.0, 800.0, 1000.0]),
-    output_data=array([120.0, 600.0,1200.0, 1800.0, 2500.0, 3200.0]),
+    output_data=array([120.0, 600.0, 1200.0, 1800.0, 2500.0, 3200.0]),
     input_name="iopc",
     output_name="gdpc",
 )
@@ -105,9 +105,9 @@ table_al = TableFunction(
 
 tables.update({
     "lei": table_lei,
-    "ei":table_ei,
-    "gdpc":table_gdpc,
-    "al":table_al,
+    "ei": table_ei,
+    "gdpc": table_gdpc,
+    "al": table_al,
 })
 
 constants.update({

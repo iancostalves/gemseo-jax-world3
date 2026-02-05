@@ -151,8 +151,11 @@ def main():
     )
 
     # Run simulation and store results
-    # THE MODEL RUNS, BUT FROM 2ND TIMESTEP WE ARE FLOODED WITH NaN's
-    # todo : fix Nan's (might be necessary to wait for calculation of GDP from io
+    # NOTE: Enabling the following call to `model.run_simulation` currently leads
+    # to NaN values from the second timestep onward. This is a known limitation
+    # of the current WorldC configuration (likely pending proper GDP/IO coupling),
+    # so the example keeps the simulation call commented out until the model is
+    # numerically stabilized.
     # results = model.run_simulation(
     #     time_initial=time_initial,
     #     time_final=time_final,
