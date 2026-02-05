@@ -98,7 +98,7 @@ def compute_nr_rate(nrur):
 states = ["nr"]
 constants = {"nri": 1e12, "nruf": 1.0}
 exogenous = ["iopc", "pop"]
-tables = {"fcaor": TableFCAOR(), "pcrum": TablePCRUM()}
+tables = {"fcaor": TableFCAOR(cubic=True), "pcrum": TablePCRUM(cubic=True)}
 delays = {}
 outputs = {
     "nrfr": compute_nrfr,
