@@ -29,20 +29,21 @@ from jax.tree_util import Partial
 from jax.numpy import array
 from jax.numpy import interp
 from jax.lax import cond
-from jax import jit
 
 from jax_sd.interp_spline import InterpolatedUnivariateSpline
 from jax_sd.types import ArrayType
+from jax.debug import print
 
 
 def interpolate_data(x, x_data, y_data, cubic=False):
     """Cubic or linear interpolation function with JAX."""
-    return cond(
+    y_interp = cond(
         cubic,
-        InterpolatedUnivariateSpline(x_data, y_data),
-        Partial(interp, xp=x_data, fp=y_data),
+        InterpolatedUnivariateSpline(x_data, y_data, endpoints="natural"),
+        Partial(interp, xp=x_data, fp=y_data, left="extrapolate", right="extrapolate"),
         x,
     )
+    return y_interp
 
 
 class TableFunction:
@@ -66,7 +67,7 @@ class TableFunction:
         output_data: ArrayType | Sequence[float],
         input_name: str | None = None,
         output_name: str | None = None,
-        interpolation_kind: str = "linear",
+        cubic: bool = True,
     ):
         """Initialize TableFunction."""
         self.input_name = input_name
@@ -79,21 +80,10 @@ class TableFunction:
             self.output_data = array(output_data)
         else:
             self.output_data = output_data
-        self.make_interpolation_function(interpolation_kind)
-        self.interpolate = jit(self.interpolate)
 
-    def make_interpolation_function(self, interpolation_kind):
-        """Set .interpolate method according to interpolation_kind."""
-        if interpolation_kind == "linear":
-            self.interpolate = Partial(
-                interp,
-                xp=self.input_data,
-                fp=self.output_data,
-            )
-
-        elif interpolation_kind in ["spline", "cubic"]:
-            self.interpolate = InterpolatedUnivariateSpline(
-                x=self.input_data, y=self.output_data, k=3
-            )
-        else:
-            raise NotImplementedError("Only linear interpolation implemented so far!")
+        self.interpolate = Partial(
+            interpolate_data,
+            x_data=self.input_data,
+            y_data=self.output_data,
+            cubic=cubic,
+        )

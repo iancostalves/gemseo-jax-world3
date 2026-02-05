@@ -522,18 +522,18 @@ constants = {
 }
 exogenous = ["pop", "io", "iopc", "ppolx"]
 tables = {
-    "ifpc": TableIFPC(),
-    "fioaa": TableFIOAA(),
-    "dcph": TableDCPH(),
-    "lymc": TableLYMC(),
-    "lymap": TableLYMAP(),
-    "fiald": TableFIALD(),
-    "mlymc": TableMLYMC(),
-    "llmy": TableLLMY(),
-    "uilpc": TableUILPC(),
-    "lfdr": TableLFDR(),
-    "lfrt": TableLFRT(),
-    "falm": TableFALM(),
+    "ifpc": TableIFPC(cubic=True),
+    "fioaa": TableFIOAA(cubic=True),
+    "dcph": TableDCPH(cubic=True),
+    "lymc": TableLYMC(cubic=True),
+    "lymap": TableLYMAP(cubic=True),
+    "fiald": TableFIALD(cubic=True),
+    "mlymc": TableMLYMC(cubic=True),
+    "llmy": TableLLMY(cubic=True),
+    "uilpc": TableUILPC(cubic=True),
+    "lfdr": TableLFDR(cubic=True),
+    "lfrt": TableLFRT(cubic=True),
+    "falm": TableFALM(cubic=True),
 }
 delays = {"cai_delay": Delay(1, "cai", "ai"), "fr_delay": Delay(1, "fr", "pfr")}
 outputs = {
