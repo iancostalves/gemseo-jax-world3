@@ -41,20 +41,76 @@ def compute_alpha(iirf100, g0, g1):  # noqa: D103
     return alpha
 
 
-def compute_reservoir_rate(  # noqa: D103
+def compute_reservoir_rate(
     emissions, reservoir, alpha, a, tau
 ):
+    """Compute rate of change for atmospheric CO2 reservoir.
+    
+    Parameters
+    ----------
+    emissions : float
+        Current CO2 emissions.
+    reservoir : float
+        Current CO2 content in reservoir.
+    alpha : float
+        State-dependent multiplicative factor of GHG lifetime.
+    a : float
+        Fraction of emissions allocated to this reservoir.
+    tau : float
+        Time constant for reservoir decay.
+        
+    Returns
+    -------
+    float
+        Rate of change of reservoir content.
+    """
     reservoir_rate = emissions * a - divide(reservoir, alpha * tau)
     return reservoir_rate
 
 
 def compute_conc(airborne, conc_pre_ind, emis_to_conc):
+    """Compute atmospheric GHG concentration from airborne content.
+    
+    Parameters
+    ----------
+    airborne : float
+        Total GHG content in atmosphere (sum of reservoirs).
+    conc_pre_ind : float
+        Pre-industrial GHG concentration.
+    emis_to_conc : float
+        Scaling factor from emissions to concentration.
+        
+    Returns
+    -------
+    float
+        Current atmospheric GHG concentration.
+    """
     conc = conc_pre_ind + emis_to_conc * airborne
     return conc
 
 
 # Forcing ------------------------------------------------------------------------------
 def compute_ghg_forcing(conc, conc_pre_ind, f1, f2, f3):
+    """Compute radiative forcing from GHG concentration.
+    
+    Parameters
+    ----------
+    conc : float
+        Current GHG atmospheric concentration.
+    conc_pre_ind : float
+        Pre-industrial GHG concentration.
+    f1 : float
+        Forcing coefficient for logarithmic term.
+    f2 : float
+        Forcing coefficient for linear term.
+    f3 : float
+        Forcing coefficient for square-root term.
+        
+    Returns
+    -------
+    float
+        Radiative forcing from GHG (W/m²).
+    """
     ghg_forcing = (
         f1 * log(conc / conc_pre_ind)
         + f2 * (conc - conc_pre_ind)
@@ -63,11 +119,27 @@ def compute_ghg_forcing(conc, conc_pre_ind, f1, f2, f3):
     return ghg_forcing
 
 
-def compute_forcing(  # noqa: D103
+def compute_forcing(
     ext_forcing,
     ghg_forcing,
     non_ghg_forcing,
 ):
+    """Compute total effective radiative forcing.
+    
+    Parameters
+    ----------
+    ext_forcing : float
+        External forcing.
+    ghg_forcing : float
+        Forcing from GHG emissions.
+    non_ghg_forcing : float
+        Forcing from non-GHG sources (short-lived).
+        
+    Returns
+    -------
+    float
+        Total effective radiative forcing (W/m²).
+    """
     forcing = ext_forcing + ghg_forcing + non_ghg_forcing
     return forcing
 

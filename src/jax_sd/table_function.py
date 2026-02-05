@@ -39,7 +39,7 @@ def interpolate_data(x, x_data, y_data, cubic=False):
     y_interp = cond(
         cubic,
         InterpolatedUnivariateSpline(x_data, y_data, endpoints="natural"),
-        Partial(interp, xp=x_data, fp=y_data, left="extrapolate", right="extrapolate"),
+        Partial(interp, xp=x_data, fp=y_data),
         x,
     )
     return y_interp

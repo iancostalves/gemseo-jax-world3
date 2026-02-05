@@ -12,14 +12,51 @@ from jax.numpy.linalg import inv
 from jax_sd.system_dynamics_model import SystemDynamicsModel
 
 
-def compute_temperature(box_temperature):  # noqa: D103
+def compute_temperature(box_temperature):
+    """Compute total temperature increase from multi-box model.
+    
+    Parameters
+    ----------
+    box_temperature : array-like
+        Temperatures of individual thermal boxes.
+        
+    Returns
+    -------
+    float
+        Total temperature increase above pre-industrial (°C).
+    """
     temperature = sum(box_temperature, axis=0)
     return temperature
 
 
-def compute_box_temperature_rate(  # noqa: D103
+def compute_box_temperature_rate(
     forcing, box_temperature, eq_sensitivity, eq_timescale
 ):
+    """Compute the rate of change of box temperatures.
+
+    This function implements a linear multi-box energy balance model in which
+    each box temperature relaxes toward its equilibrium temperature
+    ``forcing * eq_sensitivity`` over the characteristic timescale
+    ``eq_timescale``.
+
+    Parameters
+    ----------
+    forcing : array-like
+        Effective radiative forcing applied to each temperature box (same
+        shape as ``eq_sensitivity`` and ``eq_timescale``).
+    box_temperature : array-like
+        Current temperatures of the boxes.
+    eq_sensitivity : array-like
+        Equilibrium temperature response of each box per unit forcing.
+    eq_timescale : array-like
+        Relaxation timescale of each box toward its equilibrium temperature.
+
+    Returns
+    -------
+    jax.numpy.ndarray
+        The instantaneous rate of change of the temperature of each box,
+        in the same shape as ``box_temperature``.
+    """
     box_temperature_rate = divide(forcing * eq_sensitivity - box_temperature, eq_timescale)
     return box_temperature_rate
 

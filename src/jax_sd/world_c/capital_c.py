@@ -22,8 +22,6 @@
 """World3 Capital sub-sector."""
 from __future__ import annotations
 
-from jax.numpy import arange
-from jax.numpy import array
 from jax.numpy import divide
 from jax.numpy import multiply
 
@@ -39,22 +37,70 @@ def compute_io_gross(ic, fcaor, cuf, icor):
 
 
 def compute_io(io_gross, damage, abatement):
+    """Compute net industrial output after climate costs.
+    
+    Parameters
+    ----------
+    io_gross : float
+        Gross industrial output before climate impacts.
+    damage : float
+        Fraction of output lost to climate damage.
+    abatement : float
+        Fraction of output spent on emission abatement.
+        
+    Returns
+    -------
+    float
+        Net industrial output after subtracting damage and abatement costs.
+    """
     io = (1 - damage) * (1 - abatement) * io_gross
     return io
 
 
 # Damage costs -----------------------------------------------------------------
-def compute_damage(temperature, damage_lin, damage_quad):  # noqa: D103
+def compute_damage(temperature, damage_lin, damage_quad):
+    """Compute climate damage as a function of temperature increase.
+    
+    Parameters
+    ----------
+    temperature : float
+        Temperature increase above pre-industrial levels (°C).
+    damage_lin : float
+        Linear damage coefficient.
+    damage_quad : float
+        Quadratic damage coefficient.
+        
+    Returns
+    -------
+    float
+        Damage fraction of output (0 to 1).
+    """
     damage = damage_lin * temperature + damage_quad * temperature**2
     return damage
 
 
 # Abatement costs --------------------------------------------------------------
-def compute_backstop_price(  # noqa: D103
+def compute_backstop_price(
     time,
     backstop_price_decline_rate,
     backstop_price_2050,
 ):
+    """Compute backstop price for full emission abatement.
+    
+    Parameters
+    ----------
+    time : float
+        Current simulation time (year).
+    backstop_price_decline_rate : float
+        Annual rate of decline in backstop price.
+    backstop_price_2050 : float
+        Cost to abate all emissions in year 2050.
+        
+    Returns
+    -------
+    float
+        Current backstop price.
+    """
     backstop_price = backstop_price_2050 * (1 + backstop_price_decline_rate) ** (
         2050 - time
     )
@@ -63,12 +109,44 @@ def compute_backstop_price(  # noqa: D103
 
 # Output share to mitigate to net-zero
 def compute_backstop_share(backstop_price, emission_intensity, abate_exp):
+    """Compute share of output needed to abate all emissions.
+    
+    Parameters
+    ----------
+    backstop_price : float
+        Cost to abate all emissions.
+    emission_intensity : float
+        Emissions per unit of output.
+    abate_exp : float
+        Exponent of abatement cost function.
+        
+    Returns
+    -------
+    float
+        Share of output needed for full abatement.
+    """
     backstop_share = 1e-3 * backstop_price * emission_intensity / abate_exp
     return backstop_share
 
 
 # Abatement cost (ratio of output lost)
-def compute_abatement(emission_control, backstop_share, abate_exp):  # noqa: D103
+def compute_abatement(emission_control, backstop_share, abate_exp):
+    """Compute abatement cost as fraction of output.
+    
+    Parameters
+    ----------
+    emission_control : float
+        Emission control rate (0 to 1).
+    backstop_share : float
+        Share of output needed for full abatement.
+    abate_exp : float
+        Exponent of abatement cost function.
+        
+    Returns
+    -------
+    float
+        Fraction of output spent on abatement.
+    """
     abatement = backstop_share * emission_control**abate_exp
     return abatement
 
@@ -83,7 +161,7 @@ constants.update({
 })
 
 exogenous = w3_exogenous
-exogenous.extend(["temperature", "emission_control"])
+exogenous.extend(["temperature", "emission_control", "emission_intensity"])
 
 outputs = w3_outputs
 outputs.update({
@@ -107,6 +185,7 @@ names.update({
     "backstop_price_decline_rate": "decline rate of backstop price",
     "abate_exp": "exponent of abatement cost function",
     "emission_control": "emissions control rate",
+    "emission_intensity": "emissions per unit of output",
     "backstop_price": "price to abate all emissions",
     "backstop_share": "share of output to abate all emissions",
     "abatement": "abatement fraction of output",

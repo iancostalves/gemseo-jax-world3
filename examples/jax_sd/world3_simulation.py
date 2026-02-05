@@ -48,9 +48,7 @@ def main():
     configure_logger()
 
     if not os.path.isdir("./world3_cubic"):
-        os.mkdir("./world3_cubic")
-        os.mkdir("./world3_cubic/outputs")
-        os.mkdir("./world3/outputs")
+        os.makedirs("./world3_cubic/outputs", exist_ok=True)
     time_initial = 1900.0
     time_final = 2100.0
     time_step = 1.0
@@ -83,7 +81,7 @@ def main():
             for delay, delay_obj in model.delays.items()
         }
     )
-    # todo differencier la 1er MDA
+    # TODO: distinguish the first MDA
 
     # Run simulation and store results
     solve = model.run_simulation
