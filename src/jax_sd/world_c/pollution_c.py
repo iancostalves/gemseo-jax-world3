@@ -80,6 +80,7 @@ names.update({
 
 
 class ClimatePollution(SystemDynamicsModel):
+    """World3 Pollution sector enhanced with climate change impacts."""
 
     def __init__(self):
         """Initialize Climate Pollution SystemDynamicsModel object."""

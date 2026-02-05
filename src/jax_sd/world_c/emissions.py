@@ -71,10 +71,10 @@ names_to_fullnames = {
 
 
 class Emissions(SystemDynamicsModel):
-    """DICE TempChange as a SystemDynamicsModel."""
+    """DICE Emissions as a SystemDynamicsModel."""
 
     def __init__(self):
-        """Initialize TempChange model."""
+        """Initialize Emissions model."""
         super().__init__(
             states=states,
             constants=list(constants.keys()),

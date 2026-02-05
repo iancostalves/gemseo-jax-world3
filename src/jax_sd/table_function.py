@@ -32,7 +32,6 @@ from jax.lax import cond
 
 from jax_sd.interp_spline import InterpolatedUnivariateSpline
 from jax_sd.types import ArrayType
-from jax.debug import print
 
 
 def interpolate_data(x, x_data, y_data, cubic=False):

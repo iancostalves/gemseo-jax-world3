@@ -19,7 +19,7 @@
 #        :author:   Ian Costa-Alves
 #                   Francois Gallard
 #    OTHER AUTHORS   - MACROSCOPIC CHANGES
-"""World3 model as the merge of all sub-sectors."""
+"""World-C model integrating World3 with DICE climate components."""
 from __future__ import annotations
 
 from jax.numpy import array
@@ -112,14 +112,14 @@ state_sizes = {
 
 
 class WorldC(SystemDynamicsModel):
-    """World3 model as a SystemDynamicsModel.
+    """World-C model as a SystemDynamicsModel.
 
-    Made from the merge of sectors: Agriculture, Capital, Pollution, Population, and
-    Resource.
+    Made from the merge of World3 sectors (Agriculture, Capital, Pollution, Population, 
+    Resource) enhanced with DICE climate sectors (Emissions, GHGForcing, Temperature).
     """
 
     def __init__(self):
-        """Initialize World3 SystemDynamicsModel object."""
+        """Initialize World-C SystemDynamicsModel object."""
         world_c = merge_systems([
             Agriculture(),
             ClimateCapital(),

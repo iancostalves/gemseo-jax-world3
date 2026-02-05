@@ -419,7 +419,7 @@ def main():
 if __name__ == "__main__":
     res = main()
     import pickle
-    # sérialisation des données resulatntes de l'optim
+    # serialization of optimization results
     with open("file.pickle", "wb") as f:
         pickle.dump(res, f)
 

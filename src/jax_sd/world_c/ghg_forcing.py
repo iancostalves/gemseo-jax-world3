@@ -151,9 +151,9 @@ names_to_fullnames = {
     "g0": "value of analytic approximation of timescale factor",
     "g1": "gradient of analytic approximation of timescale factor",
     "conc_pre_ind": "pre-industrial GHG atmospheric concentration",
-    "f1": "forcing coeffincient of logarithmic term with concentration",
-    "f2": "forcing coeffincient of linear term with concentration",
-    "f3": "forcing coeffincient of square-root term with concentration",
+    "f1": "forcing coefficient of logarithmic term with concentration",
+    "f2": "forcing coefficient of linear term with concentration",
+    "f3": "forcing coefficient of square-root term with concentration",
     "emis_to_conc": "GHG quantity to concentration sacling factor",
     "emissions": "GHG emissions",
     "ext_forcing": "external forcing",
@@ -170,10 +170,10 @@ names_to_fullnames = {
 
 
 class GHGForcing(SystemDynamicsModel):
-    """DICE TempChange as a SystemDynamicsModel."""
+    """DICE GHG forcing and carbon cycle as a SystemDynamicsModel."""
 
     def __init__(self):
-        """Initialize TempChange model."""
+        """Initialize GHGForcing model."""
         super().__init__(
             states=states,
             constants=list(constants.keys()),

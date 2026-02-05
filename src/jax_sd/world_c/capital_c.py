@@ -114,6 +114,7 @@ names.update({
 
 
 class ClimateCapital(SystemDynamicsModel):
+    """World3 Capital sector extended with climate damage and abatement cost calculations."""
 
     def __init__(self):
         """Initialize Climate Capital SystemDynamicsModel object."""
