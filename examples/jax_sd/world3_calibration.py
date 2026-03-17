@@ -34,9 +34,11 @@ Calibration targets
 
 Normalization
 -------------
-Each variable is normalized by its calibration-data value at a fixed reference
-year (1960 for population/le, 1961 for al) so that variables with very different
-orders of magnitude contribute equally to the total error.
+Each variable is normalized by its calibration-data value at :data:`NORM_YEAR`
+(year 2000), which is the most recent year for which **all** three data sources
+are available.  Dividing by the same reference year ensures that variables with
+very different orders of magnitude (e.g. ``pop`` ≈ 6 × 10⁹ vs. ``le`` ≈ 67)
+contribute equally to the total squared-error objective.
 
 Design variables
 ----------------
@@ -44,6 +46,18 @@ All 55 World3 constants, grouped as a single 1-D GEMSEO design variable
 ``constants``.  Bounds are set to ``[0.5 × nominal, 2 × nominal]`` for most
 parameters; fraction-type constants (which must remain in ``(0, 1)``) are
 further clipped to ``[0.01, 0.99]``.
+
+Output plots
+------------
+After optimisation, :func:`plot_calibration_results` generates three figures
+(one per calibrated variable) each comparing:
+
+* **BAU** (blue dashed line) – nominal World3 constants, 1900–2100 simulation.
+* **Calibrated** (green solid line) – optimised constants, same simulation.
+* **Data** (red dots) – historical calibration data.
+
+Figures are written to ``world3_calibration/`` as
+``calibration_pop.png``, ``calibration_le.png``, and ``calibration_al.png``.
 """
 from __future__ import annotations
 
@@ -52,6 +66,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from matplotlib.pyplot import close as plt_close
+from matplotlib.pyplot import savefig as plt_savefig
+from matplotlib.pyplot import subplots
 
 from gemseo import configure_logger
 from gemseo import create_design_space
@@ -92,6 +109,17 @@ _CALIB_DIR = _REPO_ROOT / "calibration_data"
 
 #: Ordered list of constant names; the optimisation vector uses this ordering.
 CONSTANT_NAMES: list[str] = list(world3_constants.keys())
+
+# ---------------------------------------------------------------------------
+# Reference year for error normalization
+# ---------------------------------------------------------------------------
+
+#: Year used to normalize every calibration variable.
+#:
+#: Year 2000 is chosen because all three data sources (population, life
+#: expectancy, and arable land) have observations in that year, so a single
+#: common reference avoids per-variable first-year offsets.
+NORM_YEAR: int = 2000
 
 # ---------------------------------------------------------------------------
 # Mapping: constant name → corresponding initial-state variable name
@@ -444,6 +472,209 @@ def _compute_bounds(
 
 
 # ---------------------------------------------------------------------------
+# Simulation helpers
+# ---------------------------------------------------------------------------
+
+
+def run_bau_simulation(
+    time_initial: float = 1900.0,
+    time_final: float = 2100.0,
+    time_step: float = 1.0,
+) -> dict:
+    """Run World3 with nominal (BAU) constants and return simulation results.
+
+    Tables and constants are both set as static inputs so the JIT-compiled
+    simulation is fast.
+
+    Args:
+        time_initial: Simulation start year.
+        time_final: Simulation end year.
+        time_step: Integration step in years.
+
+    Returns:
+        Dictionary of simulation results keyed by variable name.
+    """
+    model = World3()
+    static_inputs = {name: value for name, value in world3_constants.items()}
+    static_inputs.update({f"{name}_table": obj for name, obj in world3_tables.items()})
+    model.make_output_chain(static_inputs=static_inputs, plot_coupling_graph=False)
+    return model.run_simulation(
+        time_initial, time_final, time_step, world3_initial_state
+    )
+
+
+def run_calibrated_simulation(
+    calibrated_constants_dict: dict,
+    time_initial: float = 1900.0,
+    time_final: float = 2100.0,
+    time_step: float = 1.0,
+) -> dict:
+    """Run World3 with calibrated constants and return simulation results.
+
+    The calibrated initial state is derived from those constants that also
+    serve as initial state values (e.g. ``ali`` → ``al``, ``p1i`` → ``p1``).
+    All other initial-state entries (pre-computed delay equilibria) are taken
+    from :data:`world3_initial_state` unchanged.
+
+    Args:
+        calibrated_constants_dict: Mapping ``{constant_name: value}`` for the
+            optimised constants.  Must contain all keys in :data:`CONSTANT_NAMES`.
+        time_initial: Simulation start year.
+        time_final: Simulation end year.
+        time_step: Integration step in years.
+
+    Returns:
+        Dictionary of simulation results keyed by variable name.
+    """
+    # Build the initial state: replace entries that are driven by constants.
+    calibrated_initial_state = dict(world3_initial_state)
+    for const_name, state_name in _CONSTANT_TO_STATE.items():
+        if const_name in calibrated_constants_dict:
+            calibrated_initial_state[state_name] = calibrated_constants_dict[const_name]
+
+    model = World3()
+    static_inputs = dict(calibrated_constants_dict)
+    static_inputs.update({f"{name}_table": obj for name, obj in world3_tables.items()})
+    model.make_output_chain(static_inputs=static_inputs, plot_coupling_graph=False)
+    return model.run_simulation(
+        time_initial, time_final, time_step, calibrated_initial_state
+    )
+
+
+# ---------------------------------------------------------------------------
+# Calibration comparison plots
+# ---------------------------------------------------------------------------
+
+
+def _sim_values(results: dict, key: str) -> tuple[np.ndarray, np.ndarray]:
+    """Return (time_array, values_array) for *key* from a results dict."""
+    time = np.asarray(results["time"], dtype=float).reshape(-1)
+    vals = np.asarray(results[key], dtype=float).reshape(-1)
+    return time, vals
+
+
+def plot_calibration_results(
+    bau_results: dict,
+    cal_results: dict,
+    pop_df: pd.DataFrame,
+    al_series: pd.Series,
+    output_dir: str,
+) -> None:
+    """Generate three calibration-comparison figures.
+
+    Each figure shows one calibrated variable over the historical period
+    (1960–2020) with three traces:
+
+    * **World3 BAU** (blue dashed) – nominal constants.
+    * **Calibrated** (green solid) – optimised constants.
+    * **Calibration data** (red dots) – historical observations.
+
+    All simulated values are read directly from the results dictionaries
+    without additional unit conversions.
+
+    Figures saved to *output_dir*:
+
+    * ``calibration_pop.png`` – total population (billion persons)
+    * ``calibration_le.png``  – life expectancy at birth (years)
+    * ``calibration_al.png``  – arable land (Gha)
+
+    Args:
+        bau_results: Simulation results from :func:`run_bau_simulation`.
+        cal_results: Simulation results from :func:`run_calibrated_simulation`.
+        pop_df: DataFrame returned by :func:`load_population_calibration`
+            (columns ``pop``, ``le``; indexed by integer year).
+        al_series: Series returned by :func:`load_agriculture_calibration`
+            (ha; indexed by integer year).
+        output_dir: Directory where figures are saved (created if absent).
+    """
+    os.makedirs(output_dir, exist_ok=True)
+
+    # Restrict plot x-range to the historical calibration period.
+    _XMIN, _XMAX = 1960, 2020
+
+    # -----------------------------------------------------------------------
+    # 1. Total population
+    # -----------------------------------------------------------------------
+    fig, ax = subplots(figsize=(8, 5))
+    t_bau, pop_bau = _sim_values(bau_results, "pop")
+    t_cal, pop_cal = _sim_values(cal_results, "pop")
+    cal_years = np.array(pop_df.index.astype(int))
+
+    ax.plot(t_bau, pop_bau / 1e9, color="steelblue", linestyle="--",
+            linewidth=1.5, label="World3 BAU")
+    ax.plot(t_cal, pop_cal / 1e9, color="mediumseagreen", linestyle="-",
+            linewidth=1.5, label="Calibrated")
+    ax.plot(cal_years, pop_df["pop"].values / 1e9, "o", color="tomato",
+            ms=4, label="Calibration data")
+    ax.axvline(NORM_YEAR, color="grey", linestyle=":", linewidth=1,
+               label=f"Normalisation year ({NORM_YEAR})")
+    ax.set_xlim(_XMIN, _XMAX)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Total population (billion persons)")
+    ax.set_title("Total population – BAU vs calibrated vs data")
+    ax.legend(fontsize=9)
+    fig.tight_layout()
+    _path = os.path.join(output_dir, "calibration_pop.png")
+    plt_savefig(_path, dpi=150)
+    plt_close(fig)
+    print(f"  Saved: calibration_pop.png")
+
+    # -----------------------------------------------------------------------
+    # 2. Life expectancy
+    # -----------------------------------------------------------------------
+    fig, ax = subplots(figsize=(8, 5))
+    t_bau, le_bau = _sim_values(bau_results, "le")
+    t_cal, le_cal = _sim_values(cal_results, "le")
+
+    ax.plot(t_bau, le_bau, color="steelblue", linestyle="--",
+            linewidth=1.5, label="World3 BAU")
+    ax.plot(t_cal, le_cal, color="mediumseagreen", linestyle="-",
+            linewidth=1.5, label="Calibrated")
+    ax.plot(cal_years, pop_df["le"].values, "o", color="tomato",
+            ms=4, label="Calibration data")
+    ax.axvline(NORM_YEAR, color="grey", linestyle=":", linewidth=1,
+               label=f"Normalisation year ({NORM_YEAR})")
+    ax.set_xlim(_XMIN, _XMAX)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Life expectancy at birth (years)")
+    ax.set_title("Life expectancy – BAU vs calibrated vs data")
+    ax.legend(fontsize=9)
+    fig.tight_layout()
+    _path = os.path.join(output_dir, "calibration_le.png")
+    plt_savefig(_path, dpi=150)
+    plt_close(fig)
+    print(f"  Saved: calibration_le.png")
+
+    # -----------------------------------------------------------------------
+    # 3. Arable land
+    # -----------------------------------------------------------------------
+    fig, ax = subplots(figsize=(8, 5))
+    t_bau, al_bau = _sim_values(bau_results, "al")
+    t_cal, al_cal = _sim_values(cal_results, "al")
+    al_years = np.array(al_series.index.astype(int))
+    al_mask = (al_years >= _XMIN) & (al_years <= _XMAX)
+
+    ax.plot(t_bau, al_bau / 1e9, color="steelblue", linestyle="--",
+            linewidth=1.5, label="World3 BAU")
+    ax.plot(t_cal, al_cal / 1e9, color="mediumseagreen", linestyle="-",
+            linewidth=1.5, label="Calibrated")
+    ax.plot(al_years[al_mask], al_series.values[al_mask] / 1e9, "o", color="tomato",
+            ms=4, label="Calibration data (ali.csv × 1 000)")
+    ax.axvline(NORM_YEAR, color="grey", linestyle=":", linewidth=1,
+               label=f"Normalisation year ({NORM_YEAR})")
+    ax.set_xlim(_XMIN, _XMAX)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Arable land (Gha)")
+    ax.set_title("Arable land – BAU vs calibrated vs data")
+    ax.legend(fontsize=9)
+    fig.tight_layout()
+    _path = os.path.join(output_dir, "calibration_al.png")
+    plt_savefig(_path, dpi=150)
+    plt_close(fig)
+    print(f"  Saved: calibration_al.png")
+
+
+# ---------------------------------------------------------------------------
 # Main calibration routine
 # ---------------------------------------------------------------------------
 
@@ -492,10 +723,21 @@ def main() -> dict:
     calib_le = np_array(pop_df.loc[le_years, "le"].values, dtype=float)
     calib_al = np_array(al_series.reindex(al_years).values, dtype=float)
 
-    # Reference values: calibration data at the first available year
-    ref_pop = float(calib_pop[0])  # value at 1960
-    ref_le = float(calib_le[0])    # value at 1960
-    ref_al = float(calib_al[0])    # value at 1961
+    # Reference values: calibration data at NORM_YEAR (year 2000), which is the
+    # most recent year for which all three data sources have observations.
+    if NORM_YEAR not in pop_df.index:
+        raise ValueError(
+            f"NORM_YEAR={NORM_YEAR} is missing from the population calibration "
+            f"data (available: {pop_df.index.min()}–{pop_df.index.max()})."
+        )
+    if NORM_YEAR not in al_series.index:
+        raise ValueError(
+            f"NORM_YEAR={NORM_YEAR} is missing from the agriculture calibration "
+            f"data (available: {al_series.index.min()}–{al_series.index.max()})."
+        )
+    ref_pop = float(pop_df.loc[NORM_YEAR, "pop"])
+    ref_le = float(pop_df.loc[NORM_YEAR, "le"])
+    ref_al = float(al_series.loc[NORM_YEAR])
 
     # -----------------------------------------------------------------------
     # Build the two-discipline JAXChain:
@@ -579,6 +821,30 @@ def main() -> dict:
         nominal = world3_constants[name]
         calibrated = float(opt_constants[i])
         print(f"  {name:12s}  nominal={nominal:.4g}  calibrated={calibrated:.4g}")
+
+    # -----------------------------------------------------------------------
+    # Post-optimisation: run BAU and calibrated simulations, then plot
+    # -----------------------------------------------------------------------
+    calibrated_constants_dict = {
+        name: float(opt_constants[i]) for i, name in enumerate(CONSTANT_NAMES)
+    }
+
+    print("\nRunning BAU simulation for comparison plots...")
+    bau_results = run_bau_simulation(time_initial, time_final, time_step)
+
+    print("Running calibrated simulation for comparison plots...")
+    cal_results = run_calibrated_simulation(
+        calibrated_constants_dict, time_initial, time_final, time_step
+    )
+
+    print(f"Generating calibration comparison plots in '{out_dir}/'...")
+    plot_calibration_results(
+        bau_results=bau_results,
+        cal_results=cal_results,
+        pop_df=pop_df,
+        al_series=al_series,
+        output_dir=out_dir,
+    )
 
     return {
         "calibrated_constants": opt_constants,

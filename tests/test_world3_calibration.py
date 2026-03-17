@@ -31,6 +31,7 @@ sys.path.insert(0, str(_EXAMPLES_DIR))
 
 from world3_calibration import (
     CONSTANT_NAMES,
+    NORM_YEAR,
     CalibrationSimDiscipline,
     compute_calibration_error,
     load_agriculture_calibration,
@@ -95,6 +96,11 @@ def test_constant_names_match_world3_constants():
 def test_constant_names_length():
     """CONSTANT_NAMES must be non-empty."""
     assert len(CONSTANT_NAMES) > 0
+
+
+def test_norm_year_is_2000():
+    """NORM_YEAR must be 2000 – the common reference year for all data sources."""
+    assert NORM_YEAR == 2000
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +236,8 @@ def test_load_population_calibration():
     assert df.index.max() >= 2020
     assert (df["pop"] > 0).all()
     assert (df["le"] > 0).all()
+    # NORM_YEAR must be present so the normalization reference can be looked up.
+    assert NORM_YEAR in df.index, f"NORM_YEAR={NORM_YEAR} missing from population data"
 
 
 @pytest.mark.skipif(not _ALI_CSV.exists(), reason="Agriculture ali.csv not found")
@@ -238,3 +246,5 @@ def test_load_agriculture_calibration():
     al = load_agriculture_calibration()
     assert (al > 0).all()
     assert al.index.min() >= 1960
+    # NORM_YEAR must be present so the normalization reference can be looked up.
+    assert NORM_YEAR in al.index, f"NORM_YEAR={NORM_YEAR} missing from agriculture data"
