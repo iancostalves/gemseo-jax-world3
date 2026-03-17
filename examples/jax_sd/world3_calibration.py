@@ -217,7 +217,8 @@ def compute_calibration_error(
     pop_err = (pop_calib_sim - calib_pop) / ref_pop
     le_err = (le_calib_sim - calib_le) / ref_le
     al_err = (al_calib_sim - calib_al) / ref_al
-    return jnp_sum(square(pop_err)) + jnp_sum(square(le_err)) + jnp_sum(square(al_err))
+    calibration_error = jnp_sum(square(pop_err)) + jnp_sum(square(le_err)) + jnp_sum(square(al_err))
+    return calibration_error
 
 
 # ---------------------------------------------------------------------------
@@ -421,6 +422,11 @@ class CalibrationSimDiscipline(JAXDiscipline):
         le_calib_sim = results["le"][self._idx_le]
         al_calib_sim = results["al"][self._idx_al]
 
+        # Ensure 1-D outputs so Jacobians have shape (n_out, n_in), not (n_out, 1, n_in).
+        pop_calib_sim = pop_calib_sim.reshape(-1)
+        le_calib_sim = le_calib_sim.reshape(-1)
+        al_calib_sim = al_calib_sim.reshape(-1)
+
         return {
             "pop_calib_sim": pop_calib_sim,
             "le_calib_sim": le_calib_sim,
@@ -451,21 +457,50 @@ def _compute_bounds(
     Strategy:
 
     * **Fraction constants** (values expected in (0, 1)): clipped to
-      ``[0.01, 0.99]``.
+      ``[0.01, 0.99]``, but nominal must remain within bounds.
     * **Positive constants**: ``[0.5 × nominal, 2 × nominal]``.
     * **Constants with zero nominal**: small symmetric range ``[−1, 1]``
       (unlikely in World3 but handled defensively).
     """
     if name in _FRACTION_CONSTANTS:
+        # For fraction constants: allow ±50% variation within (0.01, 0.99)
+        # but ensure nominal value is contained within the bounds
         lb = max(0.01, 0.5 * nominal)
         ub = min(0.99, 2.0 * nominal)
+
+        # Ensure nominal is within bounds by expanding if necessary
+        if nominal < lb:
+            lb = nominal * 0.99  # shrink lower bound slightly
+        if nominal > ub:
+            ub = nominal * 1.01  # expand upper bound slightly
+
+        # Final safety: ensure lb <= ub
+        if lb > ub:
+            lb, ub = ub, lb
         return lb, ub
 
     if nominal > 0.0:
-        return 0.5 * nominal, 2.0 * nominal
+        lb = 0.5 * nominal
+        ub = 2.0 * nominal
+        # Ensure nominal is within bounds
+        if nominal < lb:
+            lb = nominal * 0.99
+        if nominal > ub:
+            ub = nominal * 1.01
+        return lb, ub
 
     if nominal < 0.0:
-        return 2.0 * nominal, 0.5 * nominal  # both negative
+        lb = 2.0 * nominal
+        ub = 0.5 * nominal
+        # Ensure bounds are valid; swap if inverted
+        if lb > ub:
+            lb, ub = ub, lb
+        # Ensure nominal is within bounds
+        if nominal < lb:
+            lb = nominal * 1.01
+        if nominal > ub:
+            ub = nominal * 0.99
+        return lb, ub
 
     # nominal == 0: small neighbourhood
     return -1.0, 1.0
@@ -773,6 +808,7 @@ def main() -> dict:
     # JAXChain wraps the full simulation + error workflow
     calibration_chain = JAXChain([sim_disc, error_disc])
     calibration_chain.add_differentiated_outputs(["calibration_error"])
+    calibration_chain.compile_jit(pre_run=False)
 
     # -----------------------------------------------------------------------
     # Design space: all World3 constants as a single 1-D variable
@@ -787,11 +823,18 @@ def main() -> dict:
         lower_bounds[i] = lb
         upper_bounds[i] = ub
 
+    # Debug: check for invalid bounds
+    for i, name in enumerate(CONSTANT_NAMES):
+        if lower_bounds[i] > upper_bounds[i]:
+            print(f"WARNING: Invalid bounds for {name}: "
+                  f"nominal={float(world3_constants[name]):.6g}, "
+                  f"lower={lower_bounds[i]:.6g}, upper={upper_bounds[i]:.6g}")
+
     design_space = create_design_space()
     design_space.add_variable(
         "constants",
-        l_b=lower_bounds,
-        u_b=upper_bounds,
+        lower_bound=lower_bounds,
+        upper_bound=upper_bounds,
         value=nominal_values,
         size=len(CONSTANT_NAMES),
     )
@@ -801,16 +844,17 @@ def main() -> dict:
     # -----------------------------------------------------------------------
     scenario = create_scenario(
         [calibration_chain],
-        "MDF",
-        "calibration_error",
-        design_space,
-        grammar_type=calibration_chain.grammar_type,
+        objective_name="calibration_error",
+        formulation_name="MDF",
+        design_space=design_space,
+        # grammar_type=calibration_chain.grammar_type,
     )
-    scenario.execute({
-        "max_iter": 100,
-        "algo": "L-BFGS-B",
-        "algo_options": {"xtol_rel": 1e-4, "ftol_rel": 1e-6},
-    })
+    scenario.execute(
+        algo_name="L-BFGS-B",
+        max_iter=1000,
+        xtol_rel=1e-4,
+        ftol_rel=1e-6,
+    )
 
     # -----------------------------------------------------------------------
     # Report results
