@@ -462,7 +462,10 @@ def _calib_years(series: pd.Series, sim_time: np.ndarray) -> np.ndarray:
 
 
 def plot_population_sector(
-    sim_results: dict, calib: pd.DataFrame, output_dir: str
+    sim_results: dict,
+    calib: pd.DataFrame,
+    output_dir: str,
+    cal_results: dict | None = None,
 ) -> None:
     """Plot Population sector comparison (one figure, 2×3 subplots).
 
@@ -470,17 +473,27 @@ def plot_population_sector(
     No unit conversions are required: all variables are in identical units in
     both the model and the calibration CSV.
 
+    When *cal_results* is supplied (e.g. from a post-calibration run) an
+    additional green dashed line is added to every subplot for the calibrated
+    scenario.
+
     Args:
         sim_results: Dictionary of BAU simulation results.
         calib: DataFrame returned by :func:`load_population_calibration`.
         output_dir: Directory where the figure is saved.
+        cal_results: Optional dictionary of calibrated simulation results.
+            When provided, a green dashed "Calibrated" line is drawn on each
+            subplot alongside the BAU (blue solid) and data (red dots) traces.
     """
     sim_time = np.array(sim_results["time"])
     cal_years = np.array(calib.index.astype(int))
 
+    _show_cal = cal_results is not None
+    title_suffix = " vs Calibrated" if _show_cal else ""
+
     fig, axes = subplots(2, 3, figsize=(15, 9))
     fig.suptitle(
-        "Population Sector – World3 BAU vs Calibration Data\n"
+        f"Population Sector – World3 BAU{title_suffix} vs Calibration Data\n"
         "(no unit conversion required)",
         fontsize=13,
         fontweight="bold",
@@ -493,6 +506,9 @@ def plot_population_sector(
         calib["p1"] + calib["p2"] + calib["p3"] + calib["p4"]
     )
     ax.plot(sim_time, pop_model / 1e9, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "pop", sim_time) / 1e9,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, pop_calib.values / 1e9, "o", label="Calibration", color="tomato", ms=3)
     ax.set_xlabel("Year")
     ax.set_ylabel("Total population (billion persons)")
@@ -504,6 +520,9 @@ def plot_population_sector(
     ax = axes[0, 1]
     le_model = _sim_interp(sim_results, "le", sim_time)
     ax.plot(sim_time, le_model, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "le", sim_time),
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["life_expectancy"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -516,6 +535,9 @@ def plot_population_sector(
     ax = axes[0, 2]
     cbr_model = _sim_interp(sim_results, "cbr", sim_time)
     ax.plot(sim_time, cbr_model, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "cbr", sim_time),
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["crude_birth_rate"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -528,6 +550,9 @@ def plot_population_sector(
     ax = axes[1, 0]
     cdr_model = _sim_interp(sim_results, "cdr", sim_time)
     ax.plot(sim_time, cdr_model, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "cdr", sim_time),
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["crude_death_rate"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -540,6 +565,9 @@ def plot_population_sector(
     ax = axes[1, 1]
     tf_model = _sim_interp(sim_results, "tf", sim_time)
     ax.plot(sim_time, tf_model, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "tf", sim_time),
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["tf"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -552,6 +580,9 @@ def plot_population_sector(
     ax = axes[1, 2]
     b_model = _sim_interp(sim_results, "b", sim_time)
     ax.plot(sim_time, b_model / 1e6, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "b", sim_time) / 1e6,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["nb_births"].values / 1e6, "o",
             label="Calibration", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -567,7 +598,10 @@ def plot_population_sector(
 
 
 def plot_agriculture_sector(
-    sim_results: dict, calib: dict[str, pd.Series], output_dir: str
+    sim_results: dict,
+    calib: dict[str, pd.Series],
+    output_dir: str,
+    cal_results: dict | None = None,
 ) -> None:
     """Plot Agriculture sector comparison (one figure, 2×2 subplots).
 
@@ -593,12 +627,17 @@ def plot_agriculture_sector(
         sim_results: Dictionary of BAU simulation results.
         calib: Dictionary returned by :func:`load_agriculture_calibration`.
         output_dir: Directory where the figure is saved.
+        cal_results: Optional dictionary of calibrated simulation results.
+            When provided, a green dashed "Calibrated" line is drawn on each
+            subplot.
     """
     sim_time = np.array(sim_results["time"])
+    _show_cal = cal_results is not None
+    title_suffix = " vs Calibrated" if _show_cal else ""
 
     fig, axes = subplots(2, 2, figsize=(12, 9))
     fig.suptitle(
-        "Agriculture Sector – World3 BAU vs Calibration Data",
+        f"Agriculture Sector – World3 BAU{title_suffix} vs Calibration Data",
         fontsize=13,
         fontweight="bold",
     )
@@ -610,6 +649,9 @@ def plot_agriculture_sector(
     cal_al = calib["al"]
     cal_years_al = _calib_years(cal_al, sim_time)
     ax.plot(sim_time, al_model / 1e9, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "al", sim_time) / 1e9,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years_al, cal_al.reindex(cal_years_al).values / 1e9,
             "o", label="Calibration (ali.csv × 1 000)", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -625,6 +667,9 @@ def plot_agriculture_sector(
     cal_pal = calib["pal"]
     cal_years_pal = _calib_years(cal_pal, sim_time)
     ax.plot(sim_time, pal_model / 1e9, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "pal", sim_time) / 1e9,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years_pal, cal_pal.reindex(cal_years_pal).values / 1e9,
             "o", label="Calibration (palt.csv, ha)", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -646,6 +691,9 @@ def plot_agriculture_sector(
     cal_uil = calib["uil"]
     cal_years_uil = np.array(cal_uil.index.astype(int))
     ax.plot(sim_time, uil_model / 1e6, label="World3 BAU", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "uil", sim_time) / 1e6,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(
         cal_years_uil, cal_uil.values / 1e6,
         "o", label="Calibration (uili.csv × 1 000)", color="tomato", ms=5,
@@ -668,6 +716,10 @@ def plot_agriculture_sector(
     cal_lfc = calib["lfc"]
     cal_years_lfc = _calib_years(cal_lfc, sim_time)
     ax.plot(sim_time, lfc_model, label="World3 BAU (lfc = al/palt)", color="steelblue")
+    if _show_cal:
+        ax.plot(sim_time, _sim_interp(cal_results, "lfc", sim_time),
+                color="mediumseagreen", linestyle="--", linewidth=1.5,
+                label="Calibrated (lfc = al/palt)")
     ax.plot(
         cal_years_lfc, cal_lfc.reindex(cal_years_lfc).values,
         "o", label="Calibration (lfh = harvested/arable)", color="tomato", ms=3,
@@ -688,7 +740,10 @@ def plot_agriculture_sector(
 
 
 def plot_pollution_sector(
-    sim_results: dict, calib: pd.DataFrame, output_dir: str
+    sim_results: dict,
+    calib: pd.DataFrame,
+    output_dir: str,
+    cal_results: dict | None = None,
 ) -> None:
     """Plot Pollution sector comparison (one figure, 2×2 subplots).
 
@@ -712,6 +767,9 @@ def plot_pollution_sector(
         sim_results: Dictionary of BAU simulation results.
         calib: DataFrame returned by :func:`load_pollution_calibration`.
         output_dir: Directory where the figure is saved.
+        cal_results: Optional dictionary of calibrated simulation results.
+            When provided, a green dashed "Calibrated" line is drawn on each
+            subplot.
     """
     sim_time = np.array(sim_results["time"])
     cal_years = np.array(calib.index.astype(int))
@@ -722,9 +780,12 @@ def plot_pollution_sector(
     # Reference year for rate normalization.
     ref_year = 1970
 
+    _show_cal = cal_results is not None
+    title_suffix = " vs Calibrated" if _show_cal else ""
+
     fig, axes = subplots(2, 2, figsize=(12, 9))
     fig.suptitle(
-        "Pollution Sector – World3 BAU vs Calibration Data\n"
+        f"Pollution Sector – World3 BAU{title_suffix} vs Calibration Data\n"
         "(model: ppolx = ppol/ppol70; rates normalized to 1970 = 1)",
         fontsize=13,
         fontweight="bold",
@@ -743,6 +804,10 @@ def plot_pollution_sector(
     ppolx_calib = calib["ppol"].values / PPOL70
     ax.plot(sim_time[mask], ppolx_model[mask],
             label="World3 BAU (ppolx = ppol/ppol70)", color="steelblue")
+    if _show_cal:
+        ppolx_cal = _sim_interp(cal_results, "ppolx", sim_time)
+        ax.plot(sim_time[mask], ppolx_cal[mask],
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, ppolx_calib, "o",
             label=f"Calibration (ppol / ppol70, ppol70={PPOL70:.2e})",
             color="tomato", ms=3)
@@ -776,6 +841,13 @@ def plot_pollution_sector(
 
         ax.plot(sim_time[mask], model_norm[mask],
                 label=f"World3 BAU (norm. to {ref_year})", color="steelblue")
+        if _show_cal:
+            cal_vals = _sim_interp(cal_results, model_key, sim_time)
+            ref_cal_val = float(np.interp(float(ref_year), sim_time, cal_vals))
+            cal_norm = cal_vals / ref_cal_val if ref_cal_val != 0 else cal_vals
+            ax.plot(sim_time[mask], cal_norm[mask],
+                    color="mediumseagreen", linestyle="--", linewidth=1.5,
+                    label=f"Calibrated (norm. to {ref_year})")
         ax.plot(cal_years, calib_norm, "o",
                 label=f"Calibration (norm. to {ref_year})", color="tomato", ms=3)
         ax.set_xlabel("Year")
@@ -790,7 +862,10 @@ def plot_pollution_sector(
 
 
 def plot_resource_sector(
-    sim_results: dict, calib: dict[str, pd.Series], output_dir: str
+    sim_results: dict,
+    calib: dict[str, pd.Series],
+    output_dir: str,
+    cal_results: dict | None = None,
 ) -> None:
     """Plot Resource sector comparison (one figure, 2×2 subplots).
 
@@ -813,12 +888,18 @@ def plot_resource_sector(
         sim_results: Dictionary of BAU simulation results.
         calib: Dictionary returned by :func:`load_resource_calibration`.
         output_dir: Directory where the figure is saved.
+        cal_results: Optional dictionary of calibrated simulation results.
+            When provided, a green dashed "Calibrated" line is drawn on the
+            ``nrfr`` and ``nrur`` subplots (the coal/oil energy subplots show
+            calibration data only and are unaffected).
     """
     sim_time = np.array(sim_results["time"])
+    _show_cal = cal_results is not None
+    title_suffix = " vs Calibrated" if _show_cal else ""
 
     fig, axes = subplots(2, 2, figsize=(12, 9))
     fig.suptitle(
-        "Resource Sector – World3 BAU vs Calibration Data",
+        f"Resource Sector – World3 BAU{title_suffix} vs Calibration Data",
         fontsize=13,
         fontweight="bold",
     )
@@ -833,6 +914,10 @@ def plot_resource_sector(
     oil_frac = calib["oil_reserves_fraction"]
     cal_years_oil = np.array(oil_frac.index.astype(int))
     ax.plot(sim_time, nrfr_model, label="World3 BAU (nrfr)", color="steelblue")
+    if _show_cal:
+        nrfr_cal = _sim_interp(cal_results, "nrfr", sim_time)
+        ax.plot(sim_time, nrfr_cal,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (nrfr)")
     ax.plot(
         cal_years_oil, oil_frac.values,
         "o", label="Oil reserves / 1980 level (↑ exploration > consumption)",
@@ -865,6 +950,11 @@ def plot_resource_sector(
     mask_ej = (sim_time >= common_years[0]) & (sim_time <= common_years[-1])
     ax.plot(sim_time[mask_ej], nrur_model[mask_ej],
             label="World3 BAU (nrur, resource units/year)", color="steelblue")
+    if _show_cal:
+        nrur_cal = _sim_interp(cal_results, "nrur", sim_time)
+        ax.plot(sim_time[mask_ej], nrur_cal[mask_ej],
+                color="mediumseagreen", linestyle="--", linewidth=1.5,
+                label="Calibrated (nrur)")
     ax2 = ax.twinx()
     ax2.plot(common_years, total_ej, "o",
              label="Coal + oil final energy (EJ/year)", color="tomato", ms=3)
@@ -914,7 +1004,10 @@ def plot_resource_sector(
 
 
 def plot_capital_sector(
-    sim_results: dict, calib: pd.DataFrame, output_dir: str
+    sim_results: dict,
+    calib: pd.DataFrame,
+    output_dir: str,
+    cal_results: dict | None = None,
 ) -> None:
     """Plot Capital sector comparison (one figure, 2×2 subplots).
 
@@ -936,6 +1029,9 @@ def plot_capital_sector(
         sim_results: Dictionary of BAU simulation results.
         calib: DataFrame returned by :func:`load_capital_calibration`.
         output_dir: Directory where the figure is saved.
+        cal_results: Optional dictionary of calibrated simulation results.
+            When provided, a green dashed "Calibrated" line is drawn on each
+            subplot.
     """
     sim_time = np.array(sim_results["time"])
     cal_years = np.array(calib.index.astype(int))
@@ -952,14 +1048,18 @@ def plot_capital_sector(
     calib_norm = calib.divide(calib.loc[ref_year], axis="columns")
 
     # Helper: normalize model series to 1997 value
-    def _norm_model(key: str) -> tuple[np.ndarray, np.ndarray]:
-        vals = _sim_interp(sim_results, key, sim_time)
+    def _norm_model(key: str, res: dict | None = None) -> tuple[np.ndarray, np.ndarray]:
+        _res = sim_results if res is None else res
+        vals = _sim_interp(_res, key, sim_time)
         ref = np.interp(1997.0, sim_time, vals)
         return sim_time, vals / ref if ref != 0 else vals
 
+    _show_cal = cal_results is not None
+    title_suffix = " vs Calibrated" if _show_cal else ""
+
     fig, axes = subplots(2, 2, figsize=(12, 9))
     fig.suptitle(
-        "Capital Sector – World3 BAU vs Calibration Data\n"
+        f"Capital Sector – World3 BAU{title_suffix} vs Calibration Data\n"
         "(both series normalized to 1997 = 1; calib: 2015 USD, model: 1968 USD)",
         fontsize=13,
         fontweight="bold",
@@ -969,6 +1069,10 @@ def plot_capital_sector(
     ax = axes[0, 0]
     t_ic, ic_norm = _norm_model("ic")
     ax.plot(t_ic, ic_norm, label="World3 BAU (ic, norm.)", color="steelblue")
+    if _show_cal:
+        _, ic_cal_norm = _norm_model("ic", cal_results)
+        ax.plot(t_ic, ic_cal_norm,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (ic, norm.)")
     ax.plot(cal_years, calib_norm["ici"].values, "o",
             label="Calibration (ici, norm.)", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -981,6 +1085,10 @@ def plot_capital_sector(
     ax = axes[0, 1]
     t_sc, sc_norm = _norm_model("sc")
     ax.plot(t_sc, sc_norm, label="World3 BAU (sc, norm.)", color="steelblue")
+    if _show_cal:
+        _, sc_cal_norm = _norm_model("sc", cal_results)
+        ax.plot(t_sc, sc_cal_norm,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (sc, norm.)")
     ax.plot(cal_years, calib_norm["sci"].values, "o",
             label="Calibration (sci, norm.)", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -993,6 +1101,10 @@ def plot_capital_sector(
     ax = axes[1, 0]
     t_iopc, iopc_norm = _norm_model("iopc")
     ax.plot(t_iopc, iopc_norm, label="World3 BAU (iopc, norm.)", color="steelblue")
+    if _show_cal:
+        _, iopc_cal_norm = _norm_model("iopc", cal_results)
+        ax.plot(t_iopc, iopc_cal_norm,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (iopc, norm.)")
     # iopc_proxy = gdp / lf is the calibration proxy for industrial output per capita.
     ax.plot(cal_years, calib_norm["iopc_proxy"].values, "o",
             label="Calibration (gdp/lf, norm.)", color="tomato", ms=3)
@@ -1011,6 +1123,10 @@ def plot_capital_sector(
     ax = axes[1, 1]
     t_lf, lf_norm = _norm_model("lf")
     ax.plot(t_lf, lf_norm, label="World3 BAU (lf, norm.)", color="steelblue")
+    if _show_cal:
+        _, lf_cal_norm = _norm_model("lf", cal_results)
+        ax.plot(t_lf, lf_cal_norm,
+                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (lf, norm.)")
     ax.plot(cal_years, calib_norm["lf"].values, "o",
             label="Calibration (lf, norm.)", color="tomato", ms=3)
     ax.set_xlabel("Year")

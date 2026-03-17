@@ -49,19 +49,24 @@ further clipped to ``[0.01, 0.99]``.
 
 Output plots
 ------------
-After optimisation, :func:`plot_calibration_results` generates three figures
-(one per calibrated variable) each comparing:
+After optimisation, :func:`plot_calibration_results` generates **five sector
+figures** — one per World3 sector — each comparing:
 
-* **BAU** (blue dashed line) – nominal World3 constants, 1900–2100 simulation.
-* **Calibrated** (green solid line) – optimised constants, same simulation.
+* **BAU** (blue solid line) – nominal World3 constants, 1900–2100 simulation.
+* **Calibrated** (green dashed line) – optimised constants, same simulation.
 * **Data** (red dots) – historical calibration data.
 
-Figures are written to ``world3_calibration/`` as
-``calibration_pop.png``, ``calibration_le.png``, and ``calibration_al.png``.
+The layout of each figure mirrors :mod:`calibration_comparison` (same subplots
+and data sources), extended with the calibrated-scenario trace.
+
+Figures are written to ``world3_calibration/``:
+``population_sector.png``, ``agriculture_sector.png``, ``pollution_sector.png``,
+``resource_sector.png``, and ``capital_sector.png``.
 """
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -95,6 +100,17 @@ from jax_sd.world3.world3 import World3
 from jax_sd.world3.world3 import constants as world3_constants
 from jax_sd.world3.world3 import initial_state as world3_initial_state
 from jax_sd.world3.world3 import tables as world3_tables
+
+# ---------------------------------------------------------------------------
+# Make calibration_comparison importable (same directory as this script).
+# This gives access to: full-featured data loaders, _sim_interp, _calib_years,
+# and the per-sector plot functions.
+# ---------------------------------------------------------------------------
+_EXAMPLES_JAX_SD = str(Path(__file__).parent)
+if _EXAMPLES_JAX_SD not in sys.path:
+    sys.path.insert(0, _EXAMPLES_JAX_SD)
+
+import calibration_comparison as _cc  # noqa: E402  (import after sys.path update)
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -576,137 +592,74 @@ def run_calibrated_simulation(
     )
 
 
-# ---------------------------------------------------------------------------
-# Calibration comparison plots
-# ---------------------------------------------------------------------------
 
-
-def _sim_values(results: dict, key: str) -> tuple[np.ndarray, np.ndarray]:
-    """Return (time_array, values_array) for *key* from a results dict."""
-    time = np.asarray(results["time"], dtype=float).reshape(-1)
-    vals = np.asarray(results[key], dtype=float).reshape(-1)
-    return time, vals
+# ---------------------------------------------------------------------------
+# Calibration comparison plots (sector-level, one figure per sector)
+# ---------------------------------------------------------------------------
+# Root cause of "zero-valued plots" in earlier code versions
+# ------------------------------------------------------------------
+# Before the ``reshape(-1)`` fix was applied to ``_simulate``, the outputs
+# ``pop_calib_sim``, ``le_calib_sim``, and ``al_calib_sim`` had shape
+# ``(n_years, 1)`` instead of ``(n_years,)``.  The resulting Jacobians
+# passed to L-BFGS-B had shape ``(1, n_years, 1, n_constants)`` instead of
+# the expected ``(1, n_years, n_constants)``, causing the optimiser to
+# receive incorrect gradient information and converge to a near-zero
+# (degenerate) solution.  The plots then showed the *calibrated* scenario
+# at essentially zero while the BAU line remained correct.
+#
+# The fix (``pop_calib_sim = pop_calib_sim.reshape(-1)`` etc.) was applied
+# in the ``_simulate`` method of ``CalibrationSimDiscipline``.
+# ------------------------------------------------------------------
 
 
 def plot_calibration_results(
     bau_results: dict,
     cal_results: dict,
-    pop_df: pd.DataFrame,
-    al_series: pd.Series,
     output_dir: str,
 ) -> None:
-    """Generate three calibration-comparison figures.
+    """Generate per-sector calibration-comparison figures (one figure per sector).
 
-    Each figure shows one calibrated variable over the historical period
-    (1960–2020) with three traces:
+    Each figure mirrors the layout produced by :mod:`calibration_comparison`
+    but adds a green dashed **Calibrated** trace alongside the blue **BAU**
+    trace and the red data dots.
 
-    * **World3 BAU** (blue dashed) – nominal constants.
-    * **Calibrated** (green solid) – optimised constants.
-    * **Calibration data** (red dots) – historical observations.
+    Five figures are written to *output_dir*:
 
-    All simulated values are read directly from the results dictionaries
-    without additional unit conversions.
+    * ``population_sector.png`` – pop, le, cbr, cdr, tf, b (2 × 3 subplots)
+    * ``agriculture_sector.png`` – al, pal, uil, lfc (2 × 2 subplots)
+    * ``pollution_sector.png``  – ppolx, ppgio, ppgao, ppasr (2 × 2 subplots)
+    * ``resource_sector.png``   – nrfr, nrur, coal energy, oil energy (2 × 2 subplots)
+    * ``capital_sector.png``    – ic, sc, iopc, lf (2 × 2 subplots)
 
-    Figures saved to *output_dir*:
-
-    * ``calibration_pop.png`` – total population (billion persons)
-    * ``calibration_le.png``  – life expectancy at birth (years)
-    * ``calibration_al.png``  – arable land (Gha)
+    The data loaders, interpolation helpers, and individual sector-plot
+    functions are imported from :mod:`calibration_comparison` to avoid
+    code duplication.
 
     Args:
         bau_results: Simulation results from :func:`run_bau_simulation`.
         cal_results: Simulation results from :func:`run_calibrated_simulation`.
-        pop_df: DataFrame returned by :func:`load_population_calibration`
-            (columns ``pop``, ``le``; indexed by integer year).
-        al_series: Series returned by :func:`load_agriculture_calibration`
-            (ha; indexed by integer year).
         output_dir: Directory where figures are saved (created if absent).
     """
     os.makedirs(output_dir, exist_ok=True)
 
-    # Restrict plot x-range to the historical calibration period.
-    _XMIN, _XMAX = 1960, 2020
+    print("Loading calibration data for sector plots...")
+    pop_calib_full = _cc.load_population_calibration()
+    agr_calib_full = _cc.load_agriculture_calibration()
+    pol_calib = _cc.load_pollution_calibration()
+    res_calib = _cc.load_resource_calibration()
+    cap_calib = _cc.load_capital_calibration()
+    print("  Calibration data loaded.")
 
-    # -----------------------------------------------------------------------
-    # 1. Total population
-    # -----------------------------------------------------------------------
-    fig, ax = subplots(figsize=(8, 5))
-    t_bau, pop_bau = _sim_values(bau_results, "pop")
-    t_cal, pop_cal = _sim_values(cal_results, "pop")
-    cal_years = np.array(pop_df.index.astype(int))
-
-    ax.plot(t_bau, pop_bau / 1e9, color="steelblue", linestyle="--",
-            linewidth=1.5, label="World3 BAU")
-    ax.plot(t_cal, pop_cal / 1e9, color="mediumseagreen", linestyle="-",
-            linewidth=1.5, label="Calibrated")
-    ax.plot(cal_years, pop_df["pop"].values / 1e9, "o", color="tomato",
-            ms=4, label="Calibration data")
-    ax.axvline(NORM_YEAR, color="grey", linestyle=":", linewidth=1,
-               label=f"Normalisation year ({NORM_YEAR})")
-    ax.set_xlim(_XMIN, _XMAX)
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Total population (billion persons)")
-    ax.set_title("Total population – BAU vs calibrated vs data")
-    ax.legend(fontsize=9)
-    fig.tight_layout()
-    _path = os.path.join(output_dir, "calibration_pop.png")
-    plt_savefig(_path, dpi=150)
-    plt_close(fig)
-    print(f"  Saved: calibration_pop.png")
-
-    # -----------------------------------------------------------------------
-    # 2. Life expectancy
-    # -----------------------------------------------------------------------
-    fig, ax = subplots(figsize=(8, 5))
-    t_bau, le_bau = _sim_values(bau_results, "le")
-    t_cal, le_cal = _sim_values(cal_results, "le")
-
-    ax.plot(t_bau, le_bau, color="steelblue", linestyle="--",
-            linewidth=1.5, label="World3 BAU")
-    ax.plot(t_cal, le_cal, color="mediumseagreen", linestyle="-",
-            linewidth=1.5, label="Calibrated")
-    ax.plot(cal_years, pop_df["le"].values, "o", color="tomato",
-            ms=4, label="Calibration data")
-    ax.axvline(NORM_YEAR, color="grey", linestyle=":", linewidth=1,
-               label=f"Normalisation year ({NORM_YEAR})")
-    ax.set_xlim(_XMIN, _XMAX)
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Life expectancy at birth (years)")
-    ax.set_title("Life expectancy – BAU vs calibrated vs data")
-    ax.legend(fontsize=9)
-    fig.tight_layout()
-    _path = os.path.join(output_dir, "calibration_le.png")
-    plt_savefig(_path, dpi=150)
-    plt_close(fig)
-    print(f"  Saved: calibration_le.png")
-
-    # -----------------------------------------------------------------------
-    # 3. Arable land
-    # -----------------------------------------------------------------------
-    fig, ax = subplots(figsize=(8, 5))
-    t_bau, al_bau = _sim_values(bau_results, "al")
-    t_cal, al_cal = _sim_values(cal_results, "al")
-    al_years = np.array(al_series.index.astype(int))
-    al_mask = (al_years >= _XMIN) & (al_years <= _XMAX)
-
-    ax.plot(t_bau, al_bau / 1e9, color="steelblue", linestyle="--",
-            linewidth=1.5, label="World3 BAU")
-    ax.plot(t_cal, al_cal / 1e9, color="mediumseagreen", linestyle="-",
-            linewidth=1.5, label="Calibrated")
-    ax.plot(al_years[al_mask], al_series.values[al_mask] / 1e9, "o", color="tomato",
-            ms=4, label="Calibration data (ali.csv × 1 000)")
-    ax.axvline(NORM_YEAR, color="grey", linestyle=":", linewidth=1,
-               label=f"Normalisation year ({NORM_YEAR})")
-    ax.set_xlim(_XMIN, _XMAX)
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Arable land (Gha)")
-    ax.set_title("Arable land – BAU vs calibrated vs data")
-    ax.legend(fontsize=9)
-    fig.tight_layout()
-    _path = os.path.join(output_dir, "calibration_al.png")
-    plt_savefig(_path, dpi=150)
-    plt_close(fig)
-    print(f"  Saved: calibration_al.png")
+    _cc.plot_population_sector(bau_results, pop_calib_full, output_dir,
+                               cal_results=cal_results)
+    _cc.plot_agriculture_sector(bau_results, agr_calib_full, output_dir,
+                                cal_results=cal_results)
+    _cc.plot_pollution_sector(bau_results, pol_calib, output_dir,
+                              cal_results=cal_results)
+    _cc.plot_resource_sector(bau_results, res_calib, output_dir,
+                             cal_results=cal_results)
+    _cc.plot_capital_sector(bau_results, cap_calib, output_dir,
+                            cal_results=cal_results)
 
 
 # ---------------------------------------------------------------------------
@@ -847,7 +800,6 @@ def main() -> dict:
         objective_name="calibration_error",
         formulation_name="MDF",
         design_space=design_space,
-        # grammar_type=calibration_chain.grammar_type,
     )
     scenario.execute(
         algo_name="L-BFGS-B",
@@ -885,8 +837,6 @@ def main() -> dict:
     plot_calibration_results(
         bau_results=bau_results,
         cal_results=cal_results,
-        pop_df=pop_df,
-        al_series=al_series,
         output_dir=out_dir,
     )
 
