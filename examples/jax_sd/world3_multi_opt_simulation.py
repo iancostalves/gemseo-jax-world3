@@ -168,6 +168,16 @@ CONTROL_BOUNDS = {
 # Annual discount rate for time-discounted objectives
 DISCOUNT_RATE = 0.03
 
+# One representative output per World3 sector used in comparison plots.
+# Format: (variable_name, y-axis label, sector name)
+SECTOR_KEY_OUTPUTS = [
+    ("fpc",  "Food per capita (kg/yr)",                  "Agriculture"),
+    ("iopc", "Industrial output per capita (USD/yr)",    "Capital"),
+    ("ppolx", "Persistent pollution index",              "Pollution"),
+    ("pop",  "Total population",                         "Population"),
+    ("nrfr", "Nonrenewable resource fraction remaining", "Resource"),
+]
+
 
 # ---------------------------------------------------------------------------
 # Helper functions for interpolating multiple control variables
@@ -509,6 +519,193 @@ class MultiSimulationDiscipline(JAXDiscipline):
 
 
 # ---------------------------------------------------------------------------
+# BAU simulation helper
+# ---------------------------------------------------------------------------
+
+def run_bau_simulation(
+    time_initial=1900.0,
+    time_final=2100.0,
+    time_step=1.0,
+):
+    """Run a Business-As-Usual (BAU) simulation with default control values.
+
+    This baseline uses the same WorldOptMulti model but with all 7 control
+    variables held constant at their ``CONTROL_DEFAULTS`` values (no
+    optimization).
+
+    Parameters
+    ----------
+    time_initial : float
+        Simulation start year.
+    time_final : float
+        Simulation end year.
+    time_step : float
+        Integration step (e.g. 1.0 year).
+
+    Returns
+    -------
+    dict
+        Simulation results at each time step.
+    """
+    static_inputs = {}
+    static_inputs.update({name: value for name, value in constants.items()})
+    static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
+
+    if time_initial == 1900.0:
+        time_control_points = np_array([
+            1900., 1910., 1920., 1930., 1940., 1950.,
+            1960., 1970., 1980., 1990., 2000., 2010.,
+            2020., 2030., 2040., 2050., 2060., 2070.,
+            2080., 2090., 2100.,
+        ])
+        init_state = initial_state_1900
+    elif time_initial == 2020.0:
+        with open("initial_2020_dict.json") as f:
+            init_state = json.load(f)
+        time_control_points = np_array([
+            2020., 2030., 2040., 2050., 2060., 2070., 2080., 2090., 2100.,
+        ])
+    else:
+        raise ValueError(f"No initial state available for time_initial={time_initial!r}")
+
+    disc = MultiSimulationDiscipline(
+        time_initial=time_initial,
+        time_final=time_final,
+        time_step=time_step,
+        initial_state=init_state,
+        static_inputs=static_inputs,
+        time_control_points=time_control_points,
+        objective="hwi",
+    )
+    default_input_data = {
+        f"{var}_control_points": np_ones(time_control_points.shape) * CONTROL_DEFAULTS[var]
+        for var in CONTROL_VARS
+    }
+    return disc.simulation(default_input_data)
+
+
+# ---------------------------------------------------------------------------
+# Plotting helpers
+# ---------------------------------------------------------------------------
+
+def _plot_scenario_comparison(
+    results_dict,
+    years,
+    output_dir,
+    filename_prefix,
+    title_prefix,
+):
+    """Save two figures comparing one or more scenarios.
+
+    Two files are written to *output_dir*:
+
+    * ``{filename_prefix}_controls.png`` – all 7 control variables.
+    * ``{filename_prefix}_outputs.png`` – 5 sector key outputs + EF + HWI.
+
+    Parameters
+    ----------
+    results_dict : dict[str, tuple[array, str, str]]
+        Mapping from scenario label to ``(result, color, linestyle)``.
+        *result* is the dict returned by
+        :meth:`MultiSimulationDiscipline.simulation`.
+    years : list[int]
+        Year axis (one entry per simulation time step).
+    output_dir : str
+        Directory in which to save the figures.
+    filename_prefix : str
+        Prefix for the output file names.
+    title_prefix : str
+        Prefix for the figure suptitle.
+    """
+    n_cols = 2
+
+    # ------------------------------------------------------------------ #
+    # Figure 1: control variables                                          #
+    # ------------------------------------------------------------------ #
+    n_ctrl = len(CONTROL_VARS)
+    n_rows = (n_ctrl + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(12, 3 * n_rows), squeeze=False)
+    axes_flat = axes.flatten()
+
+    for i, var in enumerate(CONTROL_VARS):
+        ax = axes_flat[i]
+        for label, (result, color, ls) in results_dict.items():
+            ax.plot(years, result[var], color=color, linestyle=ls, label=label)
+        ax.set_ylabel(var)
+        ax.legend(fontsize=8)
+    for j in range(n_ctrl, len(axes_flat)):
+        axes_flat[j].set_visible(False)
+
+    fig.suptitle(f"{title_prefix}: control variables")
+    fig.supxlabel("Year")
+    fig.tight_layout()
+    fig.savefig(os.path.join(output_dir, f"{filename_prefix}_controls.png"))
+    plt.close(fig)
+
+    # ------------------------------------------------------------------ #
+    # Figure 2: key sector outputs + EF + HWI                             #
+    # ------------------------------------------------------------------ #
+    out_vars = [(var, label) for var, label, _ in SECTOR_KEY_OUTPUTS]
+    out_vars.extend([("ef", "Ecological Footprint"), ("hwi", "Human Welfare Index")])
+    n_out = len(out_vars)
+    n_rows_out = (n_out + n_cols - 1) // n_cols
+    fig2, axes2 = plt.subplots(
+        n_rows_out, n_cols, figsize=(12, 3 * n_rows_out), squeeze=False
+    )
+    axes2_flat = axes2.flatten()
+
+    for i, (var, label) in enumerate(out_vars):
+        ax = axes2_flat[i]
+        for scenario_label, (result, color, ls) in results_dict.items():
+            ax.plot(years, result[var], color=color, linestyle=ls, label=scenario_label)
+        ax.set_ylabel(label)
+        ax.legend(fontsize=8)
+    for j in range(n_out, len(axes2_flat)):
+        axes2_flat[j].set_visible(False)
+
+    fig2.suptitle(f"{title_prefix}: sector outputs, EF and HWI")
+    fig2.supxlabel("Year")
+    fig2.tight_layout()
+    fig2.savefig(os.path.join(output_dir, f"{filename_prefix}_outputs.png"))
+    plt.close(fig2)
+
+
+def plot_comparison(result_hwi, result_ef, result_bau, years, output_dir):
+    """Create three-way comparison plots (HWI-optimal, EF-optimal, BAU).
+
+    Saves two figures to *output_dir*:
+
+    * ``comparison_controls.png`` – all 7 control variables.
+    * ``comparison_outputs.png`` – 5 sector key outputs + EF + HWI.
+
+    Parameters
+    ----------
+    result_hwi : dict
+        Results from :func:`run_scenario_hwi`.
+    result_ef : dict
+        Results from :func:`run_scenario_ef`.
+    result_bau : dict
+        Results from :func:`run_bau_simulation`.
+    years : list[int]
+        Year axis.
+    output_dir : str
+        Directory in which to save the figures.
+    """
+    results_dict = {
+        "BAU":        (result_bau, "black",     "--"),
+        "HWI-optimal": (result_hwi, "green",    "-"),
+        "EF-optimal":  (result_ef,  "steelblue", "-"),
+    }
+    _plot_scenario_comparison(
+        results_dict,
+        years,
+        output_dir,
+        filename_prefix="comparison",
+        title_prefix="HWI-optimal vs EF-optimal vs BAU",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Scenario runners
 # ---------------------------------------------------------------------------
 
@@ -594,6 +791,7 @@ def run_scenario_hwi(
     time_step=1.0,
     max_iter=20,
     output_dir="./world3_multi_opt_hwi",
+    bau_result=None,
 ):
     """Run the HWI maximization scenario.
 
@@ -612,6 +810,9 @@ def run_scenario_hwi(
         Maximum optimizer iterations.
     output_dir : str
         Directory for saving results.
+    bau_result : dict or None
+        If provided, the BAU simulation result is added to the plots for
+        comparison.
 
     Returns
     -------
@@ -670,20 +871,18 @@ def run_scenario_hwi(
 
     years = list(range(int(time_initial), int(time_final) + 1))
 
-    # Plot all control variables and the HWI objective
-    fig, axes = plt.subplots(len(CONTROL_VARS) + 1, 1, figsize=(10, 3 * (len(CONTROL_VARS) + 1)))
-    for ax, var in zip(axes[:-1], CONTROL_VARS):
-        ax.plot(years, result_opt[var], label=f"{var}_opt")
-        ax.set_ylabel(var)
-        ax.legend()
-    axes[-1].plot(years, result_opt["hwi"], label="hwi_opt", color="green")
-    axes[-1].set_ylabel("HWI")
-    axes[-1].set_xlabel("Year")
-    axes[-1].legend()
-    plt.suptitle("Multi-variable optimization: maximize discounted HWI")
-    plt.tight_layout()
-    plt.savefig(os.path.join(output_dir, "multi_opt_hwi.png"))
-    plt.close()
+    # Build scenario dict for the plotting helper
+    results_dict = {"HWI-optimal": (result_opt, "green", "-")}
+    if bau_result is not None:
+        results_dict = {"BAU": (bau_result, "black", "--"), **results_dict}
+
+    _plot_scenario_comparison(
+        results_dict,
+        years,
+        output_dir,
+        filename_prefix="multi_opt_hwi",
+        title_prefix="Maximize discounted HWI",
+    )
 
     with open(os.path.join(output_dir, "multi_opt_hwi_data.pickle"), "wb") as f:
         pickle.dump(result_opt, f)
@@ -697,6 +896,7 @@ def run_scenario_ef(
     time_step=1.0,
     max_iter=100,
     output_dir="./world3_multi_opt_ef",
+    bau_result=None,
 ):
     """Run the EF minimization scenario.
 
@@ -715,6 +915,9 @@ def run_scenario_ef(
         Maximum optimizer iterations.
     output_dir : str
         Directory for saving results.
+    bau_result : dict or None
+        If provided, the BAU simulation result is added to the plots for
+        comparison.
 
     Returns
     -------
@@ -773,20 +976,18 @@ def run_scenario_ef(
 
     years = list(range(int(time_initial), int(time_final) + 1))
 
-    # Plot all control variables and the EF objective
-    fig, axes = plt.subplots(len(CONTROL_VARS) + 1, 1, figsize=(10, 3 * (len(CONTROL_VARS) + 1)))
-    for ax, var in zip(axes[:-1], CONTROL_VARS):
-        ax.plot(years, result_opt[var], label=f"{var}_opt")
-        ax.set_ylabel(var)
-        ax.legend()
-    axes[-1].plot(years, result_opt["ef"], label="ef_opt", color="red")
-    axes[-1].set_ylabel("EF")
-    axes[-1].set_xlabel("Year")
-    axes[-1].legend()
-    plt.suptitle("Multi-variable optimization: minimize discounted EF")
-    plt.tight_layout()
-    plt.savefig(os.path.join(output_dir, "multi_opt_ef.png"))
-    plt.close()
+    # Build scenario dict for the plotting helper
+    results_dict = {"EF-optimal": (result_opt, "steelblue", "-")}
+    if bau_result is not None:
+        results_dict = {"BAU": (bau_result, "black", "--"), **results_dict}
+
+    _plot_scenario_comparison(
+        results_dict,
+        years,
+        output_dir,
+        filename_prefix="multi_opt_ef",
+        title_prefix="Minimize discounted EF",
+    )
 
     with open(os.path.join(output_dir, "multi_opt_ef_data.pickle"), "wb") as f:
         pickle.dump(result_opt, f)
@@ -798,24 +999,72 @@ def run_scenario_ef(
 # Entry point
 # ---------------------------------------------------------------------------
 
-def main():
-    """Run both optimization scenarios."""
+def main(
+    time_initial=1900.0,
+    time_final=2100.0,
+    time_step=1.0,
+):
+    """Run BAU and both optimization scenarios, then save comparison plots.
+
+    Parameters
+    ----------
+    time_initial : float
+        Simulation start year (1900.0 or 2020.0).
+    time_final : float
+        Simulation end year.
+    time_step : float
+        Integration step (e.g. 1.0 year).
+
+    Returns
+    -------
+    tuple[dict, dict, dict]
+        ``(result_hwi, result_ef, result_bau)``
+    """
     configure_logger()
 
     print("=" * 60)
+    print("BAU simulation (default control values)")
+    print("=" * 60)
+    result_bau = run_bau_simulation(
+        time_initial=time_initial,
+        time_final=time_final,
+        time_step=time_step,
+    )
+    print("BAU simulation complete.")
+
+    print()
+    print("=" * 60)
     print("Scenario 1: Maximize cumulative time-discounted HWI")
     print("=" * 60)
-    res_hwi = run_scenario_hwi()
+    result_hwi = run_scenario_hwi(
+        time_initial=time_initial,
+        time_final=time_final,
+        time_step=time_step,
+        bau_result=result_bau,
+    )
     print("HWI scenario complete.")
 
     print()
     print("=" * 60)
     print("Scenario 2: Minimize cumulative time-discounted EF")
     print("=" * 60)
-    res_ef = run_scenario_ef()
+    result_ef = run_scenario_ef(
+        time_initial=time_initial,
+        time_final=time_final,
+        time_step=time_step,
+        bau_result=result_bau,
+    )
     print("EF scenario complete.")
 
-    return res_hwi, res_ef
+    # Combined three-way comparison plots
+    years = list(range(int(time_initial), int(time_final) + 1))
+    comparison_dir = "./world3_multi_opt_comparison"
+    if not os.path.isdir(comparison_dir):
+        os.mkdir(comparison_dir)
+    plot_comparison(result_hwi, result_ef, result_bau, years, comparison_dir)
+    print(f"Three-way comparison plots saved to {comparison_dir!r}.")
+
+    return result_hwi, result_ef, result_bau
 
 
 if __name__ == "__main__":
