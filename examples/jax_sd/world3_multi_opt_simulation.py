@@ -59,6 +59,7 @@ from numpy import linspace
 
 from jax import jit
 from jax import vmap
+from jax.lax import scan as jax_scan
 from jax.numpy import append
 from jax.numpy import arange
 from jax.numpy import array
@@ -168,6 +169,12 @@ CONTROL_BOUNDS = {
 # Annual discount rate for time-discounted objectives
 DISCOUNT_RATE = 0.03
 
+# Time constant (years) for the first-order lag applied to each control
+# variable after linear interpolation.  The lag smooths rapid changes in
+# the piecewise-linear control trajectories before they reach the World3
+# model, preventing numerical artefacts in the ODE integration.
+CONTROL_DELAY_TAU = 5.0
+
 # One representative output per World3 sector used in comparison plots.
 # Format: (variable_name, y-axis label, sector name)
 SECTOR_KEY_OUTPUTS = [
@@ -189,6 +196,8 @@ def multi_exogenous_array(
     control_points_dict,
     cubic=False,
     bounds=None,
+    time_step=1.0,
+    delay_tau=None,
 ):
     """Interpolate all control variables from control points to timesteps.
 
@@ -201,9 +210,14 @@ def multi_exogenous_array(
     control_points_dict : dict
         Mapping from variable name to its control-point values array.
     cubic : bool
-        Whether to use cubic interpolation (default: linear).
+        Unused; kept for backward compatibility.
     bounds : dict or None
         Optional lower/upper bounds per variable for clipping.
+    time_step : float
+        Integration step size (years).  Required when ``delay_tau`` is given.
+    delay_tau : float or None
+        When provided, apply a first-order lag with this time constant (years)
+        to each interpolated control variable before returning.
 
     Returns
     -------
@@ -214,16 +228,56 @@ def multi_exogenous_array(
     cols = []
     for var in CONTROL_VARS:
         # Keep control interpolation explicitly linear and JAX-traceable.
-        # The shared interpolate_data() helper stages a cubic-spline branch,
-        # which breaks autodiff here when control points are traced values.
         vals = interp(time_array, time_control_points, control_points_dict[var])
         if bounds is not None and var in bounds:
             lb, ub = bounds[var]
             vals = maximum(vals, lb)
             vals = minimum(vals, ub)
+        if delay_tau is not None and delay_tau > 0.0:
+            vals = smooth_first_order_delay(vals, time_step, delay_tau)
         cols.append(vals)
     # Stack into shape (n_timesteps, n_control_vars)
     return array(cols).T
+
+
+def smooth_first_order_delay(signal, time_step, tau):
+    """Apply a first-order lag (low-pass filter) to a 1-D signal.
+
+    Implements the Euler-discretised first-order ODE
+
+    .. math::
+
+        \\frac{dy}{dt} = \\frac{u - y}{\\tau}
+
+    using the update rule :math:`y_{k+1} = y_k + (dt/\\tau)(u_k - y_k)`.
+
+    The filter is fully JAX-traceable via ``jax.lax.scan`` and therefore
+    compatible with JAX autodiff.
+
+    Initial condition: :math:`y_0 = u_0` (no lag at simulation start).
+
+    Parameters
+    ----------
+    signal : array, shape (n_timesteps,)
+        Input signal to smooth.
+    time_step : float
+        Integration step size :math:`dt` (years).
+    tau : float
+        Time constant :math:`\\tau` of the first-order delay (years).
+
+    Returns
+    -------
+    array, shape (n_timesteps,)
+        Smoothed output signal.
+    """
+    alpha = time_step / tau
+
+    def _euler_step(y, u):
+        y_next = y + alpha * (u - y)
+        return y_next, y_next
+
+    _, smoothed = jax_scan(_euler_step, signal[0], signal)
+    return smoothed
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +503,7 @@ class MultiSimulationDiscipline(JAXDiscipline):
         input_names = [f"{var}_control_points" for var in CONTROL_VARS]
         output_names = list(self.__model.outputs.keys())
         output_names.extend(self.__model.states)
-        output_names.extend(["time", "objective"])
+        output_names.extend(["time", "objective", "obj_hwi", "obj_ef"])
 
         default_inputs = {
             f"{var}_control_points": np_ones(time_control_points.shape) * CONTROL_DEFAULTS[var]
@@ -475,9 +529,11 @@ class MultiSimulationDiscipline(JAXDiscipline):
         Returns
         -------
         dict
-            All model outputs, states, ``time``, and ``objective``.
+            All model outputs, states, ``time``, ``objective``,
+            ``obj_hwi``, and ``obj_ef``.
         """
-        # Unpack and interpolate each control variable to simulation timesteps
+        # Unpack and interpolate each control variable to simulation timesteps,
+        # then smooth with a first-order lag to avoid abrupt step-changes.
         control_points_dict = {
             var: input_data[f"{var}_control_points"]
             for var in CONTROL_VARS
@@ -486,8 +542,9 @@ class MultiSimulationDiscipline(JAXDiscipline):
             self.__time_array,
             self.__time_control_points,
             control_points_dict,
-            cubic=False,
             bounds=CONTROL_BOUNDS,
+            time_step=self.__time_step,
+            delay_tau=CONTROL_DELAY_TAU,
         )
 
         solver = EulerSolver(
@@ -505,15 +562,19 @@ class MultiSimulationDiscipline(JAXDiscipline):
             solver.time_vector, state, exo
         )
 
-        # Compute cumulative time-discounted objective
-        if self.__objective == "hwi":
-            # Maximize HWI → minimize negative discounted sum
-            objective = -jnp_sum(self.__discount_weights * results["hwi"])
-        else:
-            # Minimize EF → minimize positive discounted sum
-            objective = jnp_sum(self.__discount_weights * results["ef"])
+        # Both scalar objectives (always computed for multi-objective support).
+        # obj_hwi: negative discounted HWI sum — minimising this maximises HWI.
+        # obj_ef:  positive discounted EF sum  — minimising this minimises EF.
+        obj_hwi = -jnp_sum(self.__discount_weights * results["hwi"])
+        obj_ef = jnp_sum(self.__discount_weights * results["ef"])
+        results["obj_hwi"] = obj_hwi
+        results["obj_ef"] = obj_ef
 
-        results["objective"] = objective
+        # Single scalar "objective" for backward-compatible single-objective use.
+        if self.__objective == "hwi":
+            results["objective"] = obj_hwi
+        else:
+            results["objective"] = obj_ef
 
         return results
 
@@ -789,7 +850,7 @@ def run_scenario_hwi(
     time_initial=1900.0,
     time_final=2100.0,
     time_step=1.0,
-    max_iter=20,
+    max_iter=500,
     output_dir="./world3_multi_opt_hwi",
     bau_result=None,
 ):
@@ -894,7 +955,7 @@ def run_scenario_ef(
     time_initial=1900.0,
     time_final=2100.0,
     time_step=1.0,
-    max_iter=100,
+    max_iter=500,
     output_dir="./world3_multi_opt_ef",
     bau_result=None,
 ):

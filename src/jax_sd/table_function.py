@@ -33,7 +33,26 @@ from jax_sd.types import ArrayType
 
 
 def interpolate_data(x, x_data, y_data):
-    """Linear interpolation function with JAX."""
+    """Linearly interpolate *y_data* at query point *x*.
+
+    Uses :func:`jax.numpy.interp`, which clamps ``x`` to the range
+    ``[x_data[0], x_data[-1]]`` when ``x`` lies outside the data domain
+    (i.e. no extrapolation).
+
+    Parameters
+    ----------
+    x : float
+        Query point.
+    x_data : array
+        Sorted knot positions.
+    y_data : array
+        Knot values (same length as *x_data*).
+
+    Returns
+    -------
+    float
+        Linearly interpolated value.
+    """
     return interp(x, x_data, y_data)
 
 
