@@ -456,6 +456,29 @@ def _calib_years(series: pd.Series, sim_time: np.ndarray) -> np.ndarray:
     return np.array([y for y in series.index if sim_time[0] <= y <= sim_time[-1]])
 
 
+def _clip(sim_time: np.ndarray, values: np.ndarray, x_min: float, x_max: float):
+    """Return (time, values) clipped to [x_min, x_max].
+
+    Clipping the model trajectory before passing to ``ax.plot`` ensures that
+    matplotlib's y-axis auto-scaling only considers the data within the visible
+    x-window.  Without this, plotting a full 1900–2100 trajectory and then
+    calling ``set_xlim(1960, 2020)`` would still scale the y-axis to the
+    entire 200-year range, making the calibration-period detail invisible.
+
+    Args:
+        sim_time: 1-D array of simulation time points.
+        values: 1-D array of model values, same length as *sim_time*.
+        x_min: Lower bound of the desired time window (inclusive).
+        x_max: Upper bound of the desired time window (inclusive).
+
+    Returns:
+        Tuple ``(clipped_time, clipped_values)`` – both 1-D NumPy arrays
+        containing only the entries where ``x_min <= sim_time <= x_max``.
+    """
+    mask = (sim_time >= x_min) & (sim_time <= x_max)
+    return sim_time[mask], values[mask]
+
+
 # ============================================================
 # SECTOR PLOTS
 # ============================================================
@@ -505,10 +528,11 @@ def plot_population_sector(
     pop_calib = (
         calib["p1"] + calib["p2"] + calib["p3"] + calib["p4"]
     )
-    ax.plot(sim_time, pop_model / 1e9, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, pop_model / 1e9, 1960, 2020)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "pop", sim_time) / 1e9,
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "pop", sim_time) / 1e9, 1960, 2020)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, pop_calib.values / 1e9, "o", label="Calibration", color="tomato", ms=3)
     ax.set_xlabel("Year")
     ax.set_ylabel("Total population (billion persons)")
@@ -519,10 +543,11 @@ def plot_population_sector(
     # ---------- Life expectancy ----------
     ax = axes[0, 1]
     le_model = _sim_interp(sim_results, "le", sim_time)
-    ax.plot(sim_time, le_model, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, le_model, 1960, 2020)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "le", sim_time),
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "le", sim_time), 1960, 2020)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["life_expectancy"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -534,10 +559,11 @@ def plot_population_sector(
     # ---------- Crude birth rate ----------
     ax = axes[0, 2]
     cbr_model = _sim_interp(sim_results, "cbr", sim_time)
-    ax.plot(sim_time, cbr_model, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, cbr_model, 1960, 2020)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "cbr", sim_time),
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "cbr", sim_time), 1960, 2020)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["crude_birth_rate"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -549,10 +575,11 @@ def plot_population_sector(
     # ---------- Crude death rate ----------
     ax = axes[1, 0]
     cdr_model = _sim_interp(sim_results, "cdr", sim_time)
-    ax.plot(sim_time, cdr_model, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, cdr_model, 1960, 2020)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "cdr", sim_time),
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "cdr", sim_time), 1960, 2020)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["crude_death_rate"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -564,10 +591,11 @@ def plot_population_sector(
     # ---------- Total fertility rate ----------
     ax = axes[1, 1]
     tf_model = _sim_interp(sim_results, "tf", sim_time)
-    ax.plot(sim_time, tf_model, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, tf_model, 1960, 2020)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "tf", sim_time),
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "tf", sim_time), 1960, 2020)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["tf"].values, "o", label="Calibration",
             color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -579,10 +607,11 @@ def plot_population_sector(
     # ---------- Births per year ----------
     ax = axes[1, 2]
     b_model = _sim_interp(sim_results, "b", sim_time)
-    ax.plot(sim_time, b_model / 1e6, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, b_model / 1e6, 1960, 2020)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "b", sim_time) / 1e6,
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "b", sim_time) / 1e6, 1960, 2020)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years, calib["nb_births"].values / 1e6, "o",
             label="Calibration", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -648,10 +677,11 @@ def plot_agriculture_sector(
     al_model = _sim_interp(sim_results, "al", sim_time)
     cal_al = calib["al"]
     cal_years_al = _calib_years(cal_al, sim_time)
-    ax.plot(sim_time, al_model / 1e9, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, al_model / 1e9, 1961, 2021)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "al", sim_time) / 1e9,
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "al", sim_time) / 1e9, 1961, 2021)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years_al, cal_al.reindex(cal_years_al).values / 1e9,
             "o", label="Calibration (ali.csv × 1 000)", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -666,10 +696,11 @@ def plot_agriculture_sector(
     pal_model = _sim_interp(sim_results, "pal", sim_time)
     cal_pal = calib["pal"]
     cal_years_pal = _calib_years(cal_pal, sim_time)
-    ax.plot(sim_time, pal_model / 1e9, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, pal_model / 1e9, 1961, 2021)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "pal", sim_time) / 1e9,
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "pal", sim_time) / 1e9, 1961, 2021)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(cal_years_pal, cal_pal.reindex(cal_years_pal).values / 1e9,
             "o", label="Calibration (palt.csv, ha)", color="tomato", ms=3)
     ax.set_xlabel("Year")
@@ -690,10 +721,11 @@ def plot_agriculture_sector(
     uil_model = _sim_interp(sim_results, "uil", sim_time)
     cal_uil = calib["uil"]
     cal_years_uil = np.array(cal_uil.index.astype(int))
-    ax.plot(sim_time, uil_model / 1e6, label="World3 BAU", color="steelblue")
+    _t, _v = _clip(sim_time, uil_model / 1e6, 1960, 2030)
+    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "uil", sim_time) / 1e6,
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "uil", sim_time) / 1e6, 1960, 2030)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
     ax.plot(
         cal_years_uil, cal_uil.values / 1e6,
         "o", label="Calibration (uili.csv × 1 000)", color="tomato", ms=5,
@@ -715,10 +747,11 @@ def plot_agriculture_sector(
     lfc_model = _sim_interp(sim_results, "lfc", sim_time)
     cal_lfc = calib["lfc"]
     cal_years_lfc = _calib_years(cal_lfc, sim_time)
-    ax.plot(sim_time, lfc_model, label="World3 BAU (lfc = al/palt)", color="steelblue")
+    _t, _v = _clip(sim_time, lfc_model, 1961, 2021)
+    ax.plot(_t, _v, label="World3 BAU (lfc = al/palt)", color="steelblue")
     if _show_cal:
-        ax.plot(sim_time, _sim_interp(cal_results, "lfc", sim_time),
-                color="mediumseagreen", linestyle="--", linewidth=1.5,
+        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "lfc", sim_time), 1961, 2021)
+        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5,
                 label="Calibrated (lfc = al/palt)")
     ax.plot(
         cal_years_lfc, cal_lfc.reindex(cal_years_lfc).values,
@@ -913,10 +946,12 @@ def plot_resource_sector(
     nrfr_model = _sim_interp(sim_results, "nrfr", sim_time)
     oil_frac = calib["oil_reserves_fraction"]
     cal_years_oil = np.array(oil_frac.index.astype(int))
-    ax.plot(sim_time, nrfr_model, label="World3 BAU (nrfr)", color="steelblue")
+    _t, _v = _clip(sim_time, nrfr_model, 1980, 2020)
+    ax.plot(_t, _v, label="World3 BAU (nrfr)", color="steelblue")
     if _show_cal:
         nrfr_cal = _sim_interp(cal_results, "nrfr", sim_time)
-        ax.plot(sim_time, nrfr_cal,
+        _t2, _v2 = _clip(sim_time, nrfr_cal, 1980, 2020)
+        ax.plot(_t2, _v2,
                 color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (nrfr)")
     ax.plot(
         cal_years_oil, oil_frac.values,
@@ -1068,10 +1103,12 @@ def plot_capital_sector(
     # ---------- Industrial capital (ic) ----------
     ax = axes[0, 0]
     t_ic, ic_norm = _norm_model("ic")
-    ax.plot(t_ic, ic_norm, label="World3 BAU (ic, norm.)", color="steelblue")
+    _t, _v = _clip(t_ic, ic_norm, 1997, 2019)
+    ax.plot(_t, _v, label="World3 BAU (ic, norm.)", color="steelblue")
     if _show_cal:
         _, ic_cal_norm = _norm_model("ic", cal_results)
-        ax.plot(t_ic, ic_cal_norm,
+        _t2, _v2 = _clip(t_ic, ic_cal_norm, 1997, 2019)
+        ax.plot(_t2, _v2,
                 color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (ic, norm.)")
     ax.plot(cal_years, calib_norm["ici"].values, "o",
             label="Calibration (ici, norm.)", color="tomato", ms=3)
@@ -1084,10 +1121,12 @@ def plot_capital_sector(
     # ---------- Service / social capital (sc) ----------
     ax = axes[0, 1]
     t_sc, sc_norm = _norm_model("sc")
-    ax.plot(t_sc, sc_norm, label="World3 BAU (sc, norm.)", color="steelblue")
+    _t, _v = _clip(t_sc, sc_norm, 1997, 2019)
+    ax.plot(_t, _v, label="World3 BAU (sc, norm.)", color="steelblue")
     if _show_cal:
         _, sc_cal_norm = _norm_model("sc", cal_results)
-        ax.plot(t_sc, sc_cal_norm,
+        _t2, _v2 = _clip(t_sc, sc_cal_norm, 1997, 2019)
+        ax.plot(_t2, _v2,
                 color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (sc, norm.)")
     ax.plot(cal_years, calib_norm["sci"].values, "o",
             label="Calibration (sci, norm.)", color="tomato", ms=3)
@@ -1100,10 +1139,12 @@ def plot_capital_sector(
     # ---------- Industrial output per capita (iopc) ----------
     ax = axes[1, 0]
     t_iopc, iopc_norm = _norm_model("iopc")
-    ax.plot(t_iopc, iopc_norm, label="World3 BAU (iopc, norm.)", color="steelblue")
+    _t, _v = _clip(t_iopc, iopc_norm, 1997, 2019)
+    ax.plot(_t, _v, label="World3 BAU (iopc, norm.)", color="steelblue")
     if _show_cal:
         _, iopc_cal_norm = _norm_model("iopc", cal_results)
-        ax.plot(t_iopc, iopc_cal_norm,
+        _t2, _v2 = _clip(t_iopc, iopc_cal_norm, 1997, 2019)
+        ax.plot(_t2, _v2,
                 color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (iopc, norm.)")
     # iopc_proxy = gdp / lf is the calibration proxy for industrial output per capita.
     ax.plot(cal_years, calib_norm["iopc_proxy"].values, "o",
@@ -1122,10 +1163,12 @@ def plot_capital_sector(
     # lf is in persons for both; no conversion required.
     ax = axes[1, 1]
     t_lf, lf_norm = _norm_model("lf")
-    ax.plot(t_lf, lf_norm, label="World3 BAU (lf, norm.)", color="steelblue")
+    _t, _v = _clip(t_lf, lf_norm, 1997, 2019)
+    ax.plot(_t, _v, label="World3 BAU (lf, norm.)", color="steelblue")
     if _show_cal:
         _, lf_cal_norm = _norm_model("lf", cal_results)
-        ax.plot(t_lf, lf_cal_norm,
+        _t2, _v2 = _clip(t_lf, lf_cal_norm, 1997, 2019)
+        ax.plot(_t2, _v2,
                 color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (lf, norm.)")
     ax.plot(cal_years, calib_norm["lf"].values, "o",
             label="Calibration (lf, norm.)", color="tomato", ms=3)
