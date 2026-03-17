@@ -42,7 +42,7 @@ class TableFCAOR(TableFunction):
             ),
             input_name="nrfr",
             output_name="fcaor",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -58,7 +58,7 @@ class TablePCRUM(TableFunction):
             output_data=array([0.0, 0.85, 2.6, 4.4, 5.4, 6.2, 6.8, 7.0, 7.0]),
             input_name="iopc",
             output_name="pcrum",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -98,7 +98,7 @@ def compute_nr_rate(nrur):
 states = ["nr"]
 constants = {"nri": 1e12, "nruf": 1.0}
 exogenous = ["iopc", "pop"]
-tables = {"fcaor": TableFCAOR(cubic=True), "pcrum": TablePCRUM(cubic=True)}
+tables = {"fcaor": TableFCAOR(), "pcrum": TablePCRUM()}
 delays = {}
 outputs = {
     "nrfr": compute_nrfr,

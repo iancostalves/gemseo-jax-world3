@@ -55,7 +55,7 @@ class TableIFPC(TableFunction):
             ),
             input_name="iopc",
             output_name="ifpc",
-            interpolation_kind="linear",
+            # 
         )
 
 
@@ -69,7 +69,7 @@ class TableFIOAA(TableFunction):
             output_data=array([0.4, 0.2, 0.1, 0.025, 0.0, 0.0]),
             input_name="fpc/ifpc",
             output_name="fioaa",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -97,7 +97,7 @@ class TableDCPH(TableFunction):
             ),
             input_name="pal",
             output_name="dcph",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -140,7 +140,7 @@ class TableLYMC(TableFunction):
             ),
             input_name="aiph",
             output_name="lymc",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -154,7 +154,7 @@ class TableLYMAP(TableFunction):
             output_data=array([1.0, 1.0, 0.7, 0.4]),
             input_name="io/io70",
             output_name="lymap",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -168,7 +168,7 @@ class TableFIALD(TableFunction):
             output_data=array([0.0, 0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 0.95, 1.0]),
             input_name="mpld/mpai",
             output_name="fiald",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -201,7 +201,7 @@ class TableMLYMC(TableFunction):
             ),
             input_name="aiph",
             output_name="mlymc",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -217,7 +217,7 @@ class TableLLMY(TableFunction):
             ),
             input_name="ly/ilf",
             output_name="llmy",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -233,7 +233,7 @@ class TableUILPC(TableFunction):
             ),
             input_name="iopc",
             output_name="uilpc",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -247,7 +247,7 @@ class TableLFDR(TableFunction):
             output_data=array([0, 0.1, 0.3, 0.5]),
             input_name="ppolx",
             output_name="lfdr",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -261,7 +261,7 @@ class TableLFRT(TableFunction):
             output_data=array([20.0, 13.0, 8.0, 4.0, 2.0, 2.0]),
             input_name="falm",
             output_name="lfrt",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -275,7 +275,7 @@ class TableFALM(TableFunction):
             output_data=array([0.0, 0.04, 0.07, 0.09, 0.1]),
             input_name="pfr",
             output_name="falm",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -522,18 +522,18 @@ constants = {
 }
 exogenous = ["pop", "io", "iopc", "ppolx"]
 tables = {
-    "ifpc": TableIFPC(cubic=True),
-    "fioaa": TableFIOAA(cubic=True),
-    "dcph": TableDCPH(cubic=True),
-    "lymc": TableLYMC(cubic=True),
-    "lymap": TableLYMAP(cubic=True),
-    "fiald": TableFIALD(cubic=True),
-    "mlymc": TableMLYMC(cubic=True),
-    "llmy": TableLLMY(cubic=True),
-    "uilpc": TableUILPC(cubic=True),
-    "lfdr": TableLFDR(cubic=True),
-    "lfrt": TableLFRT(cubic=True),
-    "falm": TableFALM(cubic=True),
+    "ifpc": TableIFPC(),
+    "fioaa": TableFIOAA(),
+    "dcph": TableDCPH(),
+    "lymc": TableLYMC(),
+    "lymap": TableLYMAP(),
+    "fiald": TableFIALD(),
+    "mlymc": TableMLYMC(),
+    "llmy": TableLLMY(),
+    "uilpc": TableUILPC(),
+    "lfdr": TableLFDR(),
+    "lfrt": TableLFRT(),
+    "falm": TableFALM(),
 }
 delays = {"cai_delay": Delay(1, "cai", "ai"), "fr_delay": Delay(1, "fr", "pfr")}
 outputs = {

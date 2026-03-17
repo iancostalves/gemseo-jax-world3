@@ -43,17 +43,17 @@ from typing import Callable
 from typing import Sequence
 from typing import Union
 
-from gemseo import MDODiscipline
+from gemseo.core.discipline.discipline import Discipline
 from gemseo import configure_logger
 from gemseo import create_mda
 from gemseo import generate_coupling_graph
-from gemseo.core.coupling_structure import MDOCouplingStructure
+from gemseo.core.coupling_structure import CouplingStructure
 from gemseo.disciplines.auto_py import AutoPyDiscipline
 from gemseo.mda.gauss_seidel import MDAGaussSeidel
 from gemseo.mda.newton_raphson import MDANewtonRaphson
-from gemseo.problems.scalable.linear.disciplines_generator import (
-    create_disciplines_from_desc,
-)
+# from gemseo.problems.scalable.linear.disciplines_generator import (
+#     create_disciplines_from_desc,
+# )
 from jax import Array
 from jax import jacfwd
 from jax import jit
@@ -70,7 +70,7 @@ from numpy import array as np_array
 
 from gemseo_jax.auto_jax_discipline import AutoJAXDiscipline
 from gemseo_jax.jax_chain import JAXChain
-from gemseo_jax.jax_discipline import InputDataType
+from gemseo_jax.jax_discipline import DataType
 from gemseo_jax.jax_discipline import JAXDiscipline
 
 from jax_sd.delay import Delay
@@ -270,7 +270,7 @@ class SystemDynamicsModel:
             **static_inputs, **{f"{d}_obj": obj for d, obj in self.delays.items()}
         }
         disciplines = [
-            AutoJAXDiscipline(func, static_input_data=static_inputs, name=out)
+            AutoJAXDiscipline(func, static_args=static_inputs, name=out)
             for out, func in self.outputs.items()
         ]
 
@@ -286,7 +286,7 @@ class SystemDynamicsModel:
         # In order to correctly account for this dependence we solve the MDA at this
         # first step (instead of just making some ad-hoc iterations before
         # time-integration begins)
-        def no_delay_function(input_data: InputDataType) -> InputDataType:
+        def no_delay_function(input_data: DataType) -> DataType:
             return {
                 delay_obj.output_name: input_data[delay_obj.input_name]
                 for delay_obj in self.delays.values()
@@ -301,7 +301,7 @@ class SystemDynamicsModel:
         )]
         disciplines_1st_step.extend(
             [
-                AutoJAXDiscipline(func, static_input_data=static_inputs, name=out)
+                AutoJAXDiscipline(func, static_args=static_inputs, name=out)
                 for out, func in self.outputs.items()
                 # except the delay outputs
                 if out not in [f"{state}{self._rates_suffix}" for state in self.states]
@@ -312,45 +312,45 @@ class SystemDynamicsModel:
         )
         self.chain_1st_step = JAXChain(disciplines_1st_step)
 
-        if plot_coupling_graph:
-            chain_disciplines = create_disciplines_from_desc(
-                [
-                    (
-                        "ODE SOLVER",
-                        ["d(states)/dt"],
-                        ["states"],
-                    ),
-                    (
-                        "STATES",
-                        ["states"],
-                        [s for s in self.states],
-                    ),
-                    (
-                        "STATE RATES",
-                        [f"{s}{self._rates_suffix}" for s in self.states],
-                        ["d(states)/dt"],
-                    ),
-                ]
-            )
-            chain_disciplines.extend(disciplines)
-            generate_coupling_graph(
-                chain_disciplines, f"{self.__class__.__name__}_coupling_graph.png"
-            )
-
-            chain_disciplines_1st_step = create_disciplines_from_desc(
-                [
-                    (
-                        "PURE STATES",
-                        ["states"],
-                        [s for s in self.states if s not in self.delays.keys()],
-                    ),
-                ]
-            )
-            chain_disciplines_1st_step.extend(disciplines_1st_step)
-            generate_coupling_graph(
-                chain_disciplines_1st_step,
-                f"{self.__class__.__name__}_coupling_graph_1st_step.png",
-            )
+        # if plot_coupling_graph:
+        #     chain_disciplines = create_disciplines_from_desc(
+        #         [
+        #             (
+        #                 "ODE SOLVER",
+        #                 ["d(states)/dt"],
+        #                 ["states"],
+        #             ),
+        #             (
+        #                 "STATES",
+        #                 ["states"],
+        #                 [s for s in self.states],
+        #             ),
+        #             (
+        #                 "STATE RATES",
+        #                 [f"{s}{self._rates_suffix}" for s in self.states],
+        #                 ["d(states)/dt"],
+        #             ),
+        #         ]
+        #     )
+        #     chain_disciplines.extend(disciplines)
+        #     generate_coupling_graph(
+        #         chain_disciplines, f"{self.__class__.__name__}_coupling_graph.png"
+        #     )
+        #
+        #     chain_disciplines_1st_step = create_disciplines_from_desc(
+        #         [
+        #             (
+        #                 "PURE STATES",
+        #                 ["states"],
+        #                 [s for s in self.states if s not in self.delays.keys()],
+        #             ),
+        #         ]
+        #     )
+        #     chain_disciplines_1st_step.extend(disciplines_1st_step)
+        #     generate_coupling_graph(
+        #         chain_disciplines_1st_step,
+        #         f"{self.__class__.__name__}_coupling_graph_1st_step.png",
+        #     )
 
     def first_step_delays(
         self,
@@ -363,9 +363,9 @@ class SystemDynamicsModel:
         mda = MDAGaussSeidel(
             [self.chain_1st_step],
             max_mda_iter=100,
-            tolerance=1e-5,  # 1e-4 is enough precision, but 1e-5 has no bumps
-            over_relax_factor=0.98,
-            grammar_type=MDODiscipline.GrammarType.SIMPLE,
+            tolerance=1e-6,  # 1e-4 is enough precision, but 1e-5 has no bumps
+            # over_relax_factor=0.98,
+            # grammar_type=Discipline.GrammarType.SIMPLE,
         )
         # mda = MDANewtonRaphson(
         #     [self.chain_1st_step],
