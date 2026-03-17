@@ -621,9 +621,9 @@ def plot_population_sector(
     ax.set_xlim(1960, 2020)
 
     fig.tight_layout()
-    savefig(os.path.join(output_dir, "population_sector.png"), dpi=150)
+    savefig(os.path.join(output_dir, "population_sector.pdf"), dpi=150)
     close(fig)
-    print(f"  Saved: population_sector.png")
+    print(f"  Saved: population_sector.pdf")
 
 
 def plot_agriculture_sector(
@@ -767,9 +767,9 @@ def plot_agriculture_sector(
     ax.set_xlim(1961, 2021)
 
     fig.tight_layout()
-    savefig(os.path.join(output_dir, "agriculture_sector.png"), dpi=150)
+    savefig(os.path.join(output_dir, "agriculture_sector.pdf"), dpi=150)
     close(fig)
-    print(f"  Saved: agriculture_sector.png")
+    print(f"  Saved: agriculture_sector.pdf")
 
 
 def plot_pollution_sector(
@@ -889,9 +889,9 @@ def plot_pollution_sector(
         ax.legend(fontsize=8)
 
     fig.tight_layout()
-    savefig(os.path.join(output_dir, "pollution_sector.png"), dpi=150)
+    savefig(os.path.join(output_dir, "pollution_sector.pdf"), dpi=150)
     close(fig)
-    print(f"  Saved: pollution_sector.png")
+    print(f"  Saved: pollution_sector.pdf")
 
 
 def plot_resource_sector(
@@ -1033,9 +1033,9 @@ def plot_resource_sector(
     ax.legend(fontsize=8)
 
     fig.tight_layout()
-    savefig(os.path.join(output_dir, "resource_sector.png"), dpi=150)
+    savefig(os.path.join(output_dir, "resource_sector.pdf"), dpi=150)
     close(fig)
-    print(f"  Saved: resource_sector.png")
+    print(f"  Saved: resource_sector.pdf")
 
 
 def plot_capital_sector(
@@ -1179,9 +1179,9 @@ def plot_capital_sector(
     ax.set_xlim(1997, 2019)
 
     fig.tight_layout()
-    savefig(os.path.join(output_dir, "capital_sector.png"), dpi=150)
+    savefig(os.path.join(output_dir, "capital_sector.pdf"), dpi=150)
     close(fig)
-    print(f"  Saved: capital_sector.png")
+    print(f"  Saved: capital_sector.pdf")
 
 
 # ============================================================

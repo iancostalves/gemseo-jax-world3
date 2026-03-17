@@ -60,8 +60,8 @@ The layout of each figure mirrors :mod:`calibration_comparison` (same subplots
 and data sources), extended with the calibrated-scenario trace.
 
 Figures are written to ``world3_calibration/``:
-``population_sector.png``, ``agriculture_sector.png``, ``pollution_sector.png``,
-``resource_sector.png``, and ``capital_sector.png``.
+``population_sector.pdf``, ``agriculture_sector.pdf``, ``pollution_sector.pdf``,
+``resource_sector.pdf``, and ``capital_sector.pdf``.
 """
 from __future__ import annotations
 
@@ -625,11 +625,11 @@ def plot_calibration_results(
 
     Five figures are written to *output_dir*:
 
-    * ``population_sector.png`` – pop, le, cbr, cdr, tf, b (2 × 3 subplots)
-    * ``agriculture_sector.png`` – al, pal, uil, lfc (2 × 2 subplots)
-    * ``pollution_sector.png``  – ppolx, ppgio, ppgao, ppasr (2 × 2 subplots)
-    * ``resource_sector.png``   – nrfr, nrur, coal energy, oil energy (2 × 2 subplots)
-    * ``capital_sector.png``    – ic, sc, iopc, lf (2 × 2 subplots)
+    * ``population_sector.pdf`` – pop, le, cbr, cdr, tf, b (2 × 3 subplots)
+    * ``agriculture_sector.pdf`` – al, pal, uil, lfc (2 × 2 subplots)
+    * ``pollution_sector.pdf``  – ppolx, ppgio, ppgao, ppasr (2 × 2 subplots)
+    * ``resource_sector.pdf``   – nrfr, nrur, coal energy, oil energy (2 × 2 subplots)
+    * ``capital_sector.pdf``    – ic, sc, iopc, lf (2 × 2 subplots)
 
     The data loaders, interpolation helpers, and individual sector-plot
     functions are imported from :mod:`calibration_comparison` to avoid
