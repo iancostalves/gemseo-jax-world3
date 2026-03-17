@@ -45,7 +45,7 @@ class TableFIOACV(TableFunction):
             ),
             input_name="iopc/iopcd",
             output_name="fioacv",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -61,7 +61,7 @@ class TableISOPC(TableFunction):
             ),
             input_name="iopc",
             output_name="isopc",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -75,7 +75,7 @@ class TableFIOAS(TableFunction):
             output_data=array([0.3, 0.2, 0.1, 0.05, 0.0]),
             input_name="sopc/isopc",
             output_name="fioas",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -89,7 +89,7 @@ class TableJPICU(TableFunction):
             output_data=array([0.00037, 0.00018, 0.00012, 9e-05, 7e-05, 6e-05]),
             input_name="iopc",
             output_name="jpicu",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -103,7 +103,7 @@ class TableJPSCU(TableFunction):
             output_data=array([0.0011, 0.0006, 0.00035, 0.0002, 0.00015, 0.00015]),
             input_name="sopc",
             output_name="jpscu",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -117,7 +117,7 @@ class TableJPH(TableFunction):
             output_data=array([2.0, 0.5, 0.4, 0.3, 0.27, 0.24, 0.2, 0.2]),
             input_name="aiph",
             output_name="jph",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -131,7 +131,7 @@ class TableCUF(TableFunction):
             output_data=array([1.0, 0.9, 0.7, 0.3, 0.1, 0.1]),
             input_name="lufd",
             output_name="cuf",
-            interpolation_kind="linear",
+            
         )
 
 
@@ -313,13 +313,13 @@ constants = {
 }
 exogenous = ["aiph", "al", "pop", "p2", "p3", "fcaor", "fioaa"]
 tables = {
-    "fioacv": TableFIOACV(cubic=True),
-    "isopc": TableISOPC(cubic=True),
-    "fioas": TableFIOAS(cubic=True),
-    "jpicu": TableJPICU(cubic=True),
-    "jpscu": TableJPSCU(cubic=True),
-    "jph": TableJPH(cubic=True),
-    "cuf": TableCUF(cubic=True),
+    "fioacv": TableFIOACV(),
+    "isopc": TableISOPC(),
+    "fioas": TableFIOAS(),
+    "jpicu": TableJPICU(),
+    "jpscu": TableJPSCU(),
+    "jph": TableJPH(),
+    "cuf": TableCUF(),
 }
 delays = {"luf_delay": Delay(1, "luf", "lufd")}
 outputs = {

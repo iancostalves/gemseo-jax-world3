@@ -43,7 +43,7 @@ Population:
   - fsafc : fraction of services allocated to fertility control  [0, 0.1]
 
 Model consistency constraint:
-  fioaa + fioac + fioas <= 0.95  (ensures some industrial investment, fioai > 0.05)
+  fioaa + fioac + fioas <= 1.0  (ensures non-negative fraction of industrial output allocated to industry, fioai >= 0)
 """
 
 import json
@@ -569,9 +569,9 @@ def _build_scenario(
         [disc], "MDF", "objective", design_space, grammar_type=disc.grammar_type
     )
 
-    # Model-consistency constraint: fioaa + fioac + fioas <= 0.95 at each
+    # Model-consistency constraint: fioaa + fioac + fioas <= 1.0 at each
     # control point so that the fraction of IO allocated to industry
-    # (fioai = 1 - fioaa - fioac - fioas) remains positive.
+    # (fioai = 1 - fioaa - fioac - fioas) remains non-negative.
     # GEMSEO expects constraints as outputs of a discipline, so we add this
     # via the scenario's constraint system where available.
     # As a practical measure, the upper bounds already respect:
