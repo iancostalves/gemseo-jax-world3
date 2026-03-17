@@ -64,6 +64,7 @@ from jax.numpy import arange
 from jax.numpy import array
 from jax.numpy import atleast_1d
 from jax.numpy import concatenate
+from jax.numpy import interp
 from jax.numpy import log
 from jax.numpy import maximum
 from jax.numpy import minimum
@@ -76,7 +77,6 @@ from gemseo_jax.jax_discipline import JAXDiscipline
 from jax_sd.euler import EulerSolver
 from jax_sd.system_dynamics_model import SystemDynamicsModel
 from jax_sd.table_function import TableFunction
-from jax_sd.table_function import interpolate_data
 
 from jax_sd.system_dynamics_model import merge_systems
 
@@ -203,9 +203,10 @@ def multi_exogenous_array(
     """
     cols = []
     for var in CONTROL_VARS:
-        vals = interpolate_data(
-            time_array, time_control_points, control_points_dict[var], cubic
-        )
+        # Keep control interpolation explicitly linear and JAX-traceable.
+        # The shared interpolate_data() helper stages a cubic-spline branch,
+        # which breaks autodiff here when control points are traced values.
+        vals = interp(time_array, time_control_points, control_points_dict[var])
         if bounds is not None and var in bounds:
             lb, ub = bounds[var]
             vals = maximum(vals, lb)
@@ -559,14 +560,17 @@ def _build_scenario(
         default_val = CONTROL_DEFAULTS[var]
         design_space.add_variable(
             f"{var}_control_points",
-            l_b=lb * np_ones(n_pts),
-            u_b=ub * np_ones(n_pts),
+            lower_bound=lb * np_ones(n_pts),
+            upper_bound=ub * np_ones(n_pts),
             value=default_val * np_ones(n_pts),
             size=n_pts,
         )
 
     scenario = create_scenario(
-        [disc], "MDF", "objective", design_space, grammar_type=disc.grammar_type
+        [disc],
+        formulation_name="MDF",
+        objective_name="objective",
+        design_space=design_space,
     )
 
     # Model-consistency constraint: fioaa + fioac + fioas <= 1.0 at each
@@ -588,7 +592,7 @@ def run_scenario_hwi(
     time_initial=1900.0,
     time_final=2100.0,
     time_step=1.0,
-    max_iter=100,
+    max_iter=20,
     output_dir="./world3_multi_opt_hwi",
 ):
     """Run the HWI maximization scenario.
@@ -603,7 +607,7 @@ def run_scenario_hwi(
     time_final : float
         Simulation end year.
     time_step : float
-        Integration step (years).
+        Integration step (e.g. 1.0 year).
     max_iter : int
         Maximum optimizer iterations.
     output_dir : str
@@ -650,17 +654,17 @@ def run_scenario_hwi(
         time_control_points=time_control_points,
     )
 
-    scenario_params = {
-        "max_iter": max_iter,
-        "algo": "L-BFGS-B",
-        "algo_options": {"xtol_rel": 1e-4, "ftol_rel": 1e-6},
-    }
-    scenario.execute(input_data=scenario_params)
+    scenario.execute(
+        algo_name="L-BFGS-B",
+        max_iter=max_iter,
+        xtol_rel=1e-4,
+        ftol_rel=1e-6,
+    )
 
     # Evaluate at optimal point
     input_opt = {
         name: design_space.get_current_value([name])
-        for name in disc.input_names
+        for name in disc.input_grammar.names
     }
     result_opt = disc.simulation(input_opt)
 
@@ -753,17 +757,17 @@ def run_scenario_ef(
         time_control_points=time_control_points,
     )
 
-    scenario_params = {
-        "max_iter": max_iter,
-        "algo": "L-BFGS-B",
-        "algo_options": {"xtol_rel": 1e-4, "ftol_rel": 1e-6},
-    }
-    scenario.execute(input_data=scenario_params)
+    scenario.execute(
+        algo_name="L-BFGS-B",
+        max_iter=max_iter,
+        xtol_rel=1e-4,
+        ftol_rel=1e-6,
+    )
 
     # Evaluate at optimal point
     input_opt = {
         name: design_space.get_current_value([name])
-        for name in disc.input_names
+        for name in disc.input_grammar.names
     }
     result_opt = disc.simulation(input_opt)
 

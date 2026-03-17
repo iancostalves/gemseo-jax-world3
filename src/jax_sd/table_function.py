@@ -34,14 +34,15 @@ from jax_sd.interp_spline import InterpolatedUnivariateSpline
 from jax_sd.types import ArrayType
 
 
-def interpolate_data(x, x_data, y_data, cubic=False):
+def interpolate_data(x, x_data, y_data):
     """Cubic or linear interpolation function with JAX."""
-    y_interp = cond(
-        cubic,
-        InterpolatedUnivariateSpline(x_data, y_data, endpoints="natural"),
-        Partial(interp, xp=x_data, fp=y_data),
-        x,
-    )
+    y_interp = interp(x, x_data, y_data)
+    # y_interp = cond(
+    #     cubic,
+    #     InterpolatedUnivariateSpline(x_data, y_data, endpoints="natural"),
+    #     Partial(interp, xp=x_data, fp=y_data),
+    #     x,
+    # )
     return y_interp
 
 
@@ -66,7 +67,7 @@ class TableFunction:
         output_data: ArrayType | Sequence[float],
         input_name: str | None = None,
         output_name: str | None = None,
-        cubic: bool = True,
+        # cubic: bool = True,
     ):
         """Initialize TableFunction."""
         self.input_name = input_name
@@ -84,5 +85,5 @@ class TableFunction:
             interpolate_data,
             x_data=self.input_data,
             y_data=self.output_data,
-            cubic=cubic,
+            # cubic=cubic,
         )
