@@ -41,7 +41,7 @@ class TableAHLM(TableFunction):
             output_data=array([1.0, 11.0, 21.0, 31.0, 41.0]),
             input_name="ppolx",
             output_name="ahlm",
-            interpolation_kind="linear",
+
         )
 
 
@@ -119,7 +119,7 @@ constants = {
     "pptd": 20.0,
 }
 exogenous = ["pcrum", "pop", "aiph", "al"]
-tables = {"ahlm": TableAHLM(cubic=True)}
+tables = {"ahlm": TableAHLM()}
 delays = {"ppgr_delay": Delay(3, "ppgr", "ppapr")}
 outputs = {
     "ppolx": compute_ppolx,

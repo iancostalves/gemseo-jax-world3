@@ -389,8 +389,15 @@ def load_capital_calibration() -> pd.DataFrame:
 
 def _sim_interp(res: dict, key: str, years: np.ndarray) -> np.ndarray:
     """Return model values linearly interpolated at the requested years."""
-    time = np.array(res["time"])
-    values = np.array(res[key])
+    time = np.asarray(res["time"], dtype=float).reshape(-1)
+    values = np.asarray(res[key], dtype=float).reshape(-1)
+    years = np.asarray(years, dtype=float).reshape(-1)
+
+    if time.size != values.size:
+        raise ValueError(
+            f"Cannot interpolate '{key}': time and values have different lengths "
+            f"(time={time.size}, values={values.size}, original shape={np.shape(res[key])})."
+        )
     return np.interp(years, time, values)
 
 
