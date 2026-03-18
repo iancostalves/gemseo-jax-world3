@@ -27,23 +27,23 @@ objectives:
 - Maximize cumulative time-discounted Human Welfare Index (HWI)
 - Minimize cumulative time-discounted Ecological Footprint (EF)
 
-Optimization variables (all treated as exogenous control inputs):
+Optimization variables (industrial-output allocation fractions only):
 
 Agriculture:
-  - falm  : fraction of inputs allocated to land maintenance  [0, 0.1]
-  - fiald : fraction of inputs allocated to land development  [0, 1]
   - fioaa : fraction of industrial output allocated to agriculture  [0, 0.4]
 
 Capital:
   - fioac : fraction of industrial output allocated to consumption  [0.1, 0.9]
   - fioas : fraction of industrial output allocated to services  [0, 0.3]
 
-Population:
-  - dcfs  : desired completed family size  [1, 8]
-  - fsafc : fraction of services allocated to fertility control  [0, 0.1]
+All other World3 control variables (falm, fiald, dcfs, fsafc) remain
+computed endogenously by the model equations so that the calibrated
+baseline and the optimization scenarios both show realistic, time-varying
+trajectories for these variables.
 
-Model consistency constraint:
-  fioaa + fioac + fioas <= 1.0  (ensures non-negative fraction of industrial output allocated to industry, fioai >= 0)
+Feasibility constraint (SLSQP):
+  fioaa + fioac + fioas <= 1.0  at every control point, ensuring
+  fioai = 1 - fioaa - fioac - fioas >= 0 (non-negative industry allocation).
 """
 
 import json
@@ -145,33 +145,26 @@ constants.update({
 })
 
 # ---------------------------------------------------------------------------
-# Ordered list of the 7 optimization variables (exogenous control inputs)
+# Ordered list of the 3 optimization variables (industrial-output allocation
+# fractions).  All other variables (falm, fiald, dcfs, fsafc) remain
+# computed endogenously by the World3 equations.
 # The order determines which column of the exogenous array each variable
 # occupies in the Euler solver.
 # ---------------------------------------------------------------------------
-CONTROL_VARS = ["falm", "fiald", "fioaa", "fioac", "fioas", "dcfs", "fsafc"]
+CONTROL_VARS = ["fioaa", "fioac", "fioas"]
 
 # Default (baseline) values for each control variable at each control point.
-# These are representative values from the World3 reference run around 1900.
 CONTROL_DEFAULTS = {
-    "falm": 0.04,    # fraction inputs → land maintenance (typical: 0–0.1)
-    "fiald": 0.5,    # fraction inputs → land development (typical: 0–1)
     "fioaa": 0.1,    # fraction IO → agriculture (typical: 0–0.4)
     "fioac": 0.43,   # fraction IO → consumption (typical: 0.3–0.83)
     "fioas": 0.1,    # fraction IO → services (typical: 0–0.3)
-    "dcfs": 4.0,     # desired completed family size (typical: 2–8)
-    "fsafc": 0.003,  # fraction services → fertility control (typical: 0–0.035)
 }
 
 # Bounds for each control variable
 CONTROL_BOUNDS = {
-    "falm":  (0.0,  0.1),   # table range: pfr ∈ [0,4] → falm ∈ [0,0.1]
-    "fiald": (0.0,  1.0),   # table range: mpld/mpai ∈ [0,2] → fiald ∈ [0,1]
     "fioaa": (0.0,  0.4),   # table range: fpc/ifpc ∈ [0,2.5] → fioaa ∈ [0,0.4]
     "fioac": (0.1,  0.9),   # extended from fioacv table range [0.3,0.83]
     "fioas": (0.0,  0.3),   # table range: sopc/isopc ∈ [0,2] → fioas ∈ [0,0.3]
-    "dcfs":  (1.0,  8.0),   # reasonable range for desired family size
-    "fsafc": (0.0,  0.1),   # wider than table range [0,0.035]
 }
 
 # Annual discount rate for time-discounted objectives
@@ -360,22 +353,22 @@ def compute_gdpi(gdpc):
 
 
 # ---------------------------------------------------------------------------
-# World3 model with all 7 variables as exogenous control inputs
+# World3 model with 3 industrial-output allocation fractions as exogenous inputs
 # ---------------------------------------------------------------------------
 
 class WorldOptMulti(SystemDynamicsModel):
-    """World3 model with 7 control variables treated as exogenous inputs.
+    """World3 model with 3 industrial-output allocation fractions as exogenous inputs.
 
     In the original World3 model the following variables are computed from
     other system outputs via look-up tables or algebraic expressions:
 
-    - Agriculture: falm, fiald, fioaa
+    - Agriculture: fioaa
     - Capital:     fioac, fioas
-    - Population:  dcfs, fsafc
 
-    In this WorldOptMulti model these variables are instead provided by an
-    external optimization algorithm via the exogenous input array.  All other
-    model logic is unchanged.
+    In this WorldOptMulti model these three variables are instead provided by
+    an external optimization algorithm via the exogenous input array.  All
+    other model logic (including falm, fiald, dcfs, fsafc) is unchanged and
+    computed endogenously.
 
     Additional computed outputs added for optimization objectives:
 
@@ -396,7 +389,7 @@ class WorldOptMulti(SystemDynamicsModel):
         world3_constants = world3.constants
         world3_constants.extend(["ghup", "uil"])
 
-        # Move all 7 control variables from outputs → exogenous
+        # Move 3 industrial-output allocation fractions from outputs → exogenous
         exogenous = world3.exogenous
         for var in CONTROL_VARS:
             exogenous.append(var)
@@ -586,6 +579,47 @@ class MultiSimulationDiscipline(JAXDiscipline):
 
 
 # ---------------------------------------------------------------------------
+# Feasibility constraint discipline
+# ---------------------------------------------------------------------------
+
+class AllocationConstraintDiscipline(JAXDiscipline):
+    """Discipline enforcing the industrial-output allocation constraint.
+
+    Computes :math:`g_k = fioaa_k + fioac_k + fioas_k - 1.0` for every
+    control point *k*.  The constraint is feasible when all components are
+    :math:`\\le 0`, ensuring that the fraction of industrial output allocated
+    to industry (:math:`fioai = 1 - fioaa - fioac - fioas`) remains
+    non-negative.
+
+    Parameters
+    ----------
+    n_pts : int
+        Number of control points (length of each ``*_control_points`` input
+        vector).
+    """
+
+    def __init__(self, n_pts: int):
+        def _compute(input_data):
+            fioaa = input_data["fioaa_control_points"]
+            fioac = input_data["fioac_control_points"]
+            fioas = input_data["fioas_control_points"]
+            # g[k] <= 0 ⟺ fioaa[k] + fioac[k] + fioas[k] <= 1.0
+            g = fioaa + fioac + fioas - 1.0
+            return {"allocation_constraint": g}
+
+        super().__init__(
+            function=_compute,
+            input_names=["fioaa_control_points", "fioac_control_points", "fioas_control_points"],
+            output_names=["allocation_constraint"],
+            default_inputs={
+                "fioaa_control_points": np_ones(n_pts) * CONTROL_DEFAULTS["fioaa"],
+                "fioac_control_points": np_ones(n_pts) * CONTROL_DEFAULTS["fioac"],
+                "fioas_control_points": np_ones(n_pts) * CONTROL_DEFAULTS["fioas"],
+            },
+        )
+
+
+# ---------------------------------------------------------------------------
 # Baseline / calibrated comparison helpers
 # ---------------------------------------------------------------------------
 
@@ -649,21 +683,17 @@ def run_calibrated_comparison(
     time_final=2100.0,
     time_step=1.0,
 ):
-    """Run WorldOptMulti with default controls as the calibrated (or BAU) baseline.
+    """Run the standard World3 as the calibrated (BAU) baseline.
 
-    Runs the WorldOptMulti model from *time_initial* to *time_final* with all
-    seven control variables held at their :data:`CONTROL_DEFAULTS` values.
-    If *calibrated_constants_dict* is provided, those constants replace the
-    nominal World3 values, producing a calibrated-model trajectory; otherwise
-    the nominal constants are used (equivalent to a BAU run).
+    Uses the unmodified World3 model where *all* variables — including the
+    three industrial-output allocation fractions ``fioaa``, ``fioac`` and
+    ``fioas`` — are computed **endogenously** from the model equations.
+    This gives realistic, time-varying control-variable trajectories for
+    comparison plots, in contrast to the WorldOptMulti approach where these
+    fractions are held at constant default values.
 
-    The result is used in two ways:
-
-    1. **Comparison plots** – passed as the reference trajectory alongside
-       optimised scenarios.
-    2. **Starting state** – :func:`extract_state_at_year` extracts the state
-       at the optimisation start year (e.g. 2000) so that optimisation begins
-       from a physically consistent point.
+    HWI and EF are post-computed from the simulation outputs so that the
+    returned dict matches the format expected by downstream plotting helpers.
 
     Parameters
     ----------
@@ -672,8 +702,8 @@ def run_calibrated_comparison(
         Keys not present in the module-level :data:`constants` dict are
         silently ignored.  When ``None``, nominal constants are used.
     time_initial : float
-        Simulation start year (1900.0).  Always starts from 1900 so that the
-        full trajectory is available for state extraction at any year.
+        Unused; the simulation always runs from 1900 (retained for API
+        compatibility).
     time_final : float
         Simulation end year.
     time_step : float
@@ -682,35 +712,55 @@ def run_calibrated_comparison(
     Returns
     -------
     dict
-        Full simulation result keyed by variable name.
+        Full simulation result keyed by variable name, including time-varying
+        ``fioaa``, ``fioac``, ``fioas``, and post-computed ``hwi``, ``ef``,
+        ``obj_hwi``, ``obj_ef``.
     """
-    # Build static inputs: start from nominal constants, then override with
-    # calibrated values for any key that the WorldOptMulti model recognises.
+    from jax_sd.world3.world3 import World3 as StandardWorld3
+
     opt_constants = dict(constants)
     if calibrated_constants_dict is not None:
         for name, val in calibrated_constants_dict.items():
             if name in opt_constants:
                 opt_constants[name] = val
 
-    static_inputs = {}
-    static_inputs.update(opt_constants)
+    static_inputs = {k: v for k, v in opt_constants.items()}
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
-    # Full-horizon simulation always starts from 1900.
-    disc = MultiSimulationDiscipline(
-        time_initial=1900.0,
-        time_final=time_final,
-        time_step=time_step,
-        initial_state=initial_state_1900,
-        static_inputs=static_inputs,
-        time_control_points=_TIME_CONTROL_POINTS_1900,
-        objective="hwi",
-    )
-    default_input_data = {
-        f"{var}_control_points": np_ones(_TIME_CONTROL_POINTS_1900.shape) * CONTROL_DEFAULTS[var]
-        for var in CONTROL_VARS
-    }
-    return disc.simulation(default_input_data)
+    # Run the standard (unmodified) World3 — fioaa/fioac/fioas vary in time.
+    model = StandardWorld3()
+    model.make_output_chain(static_inputs=static_inputs, plot_coupling_graph=False)
+    result = model.run_simulation(1900.0, time_final, time_step, initial_state_1900)
+
+    # Post-compute HWI and EF using the module-level table functions.
+    time_arr = array(result["time"])
+    le_arr = array(result["le"])
+    iopc_arr = array(result["iopc"])
+    ppgr_arr = array(result["ppgr"])
+    ghup_val = constants["ghup"]
+    uil_val = constants["uil"]
+
+    def _hwi_ef_at_t(t, le, iopc, ppgr):
+        gdpc = compute_gdpc(table_gdpc, iopc)
+        gdpi = compute_gdpi(gdpc)
+        abl = compute_abl(ppgr, ghup_val)
+        hwi = compute_hwi(table_lei, le, table_ei, gdpc, gdpi)
+        ef = compute_ef(table_al, t, uil_val, abl)
+        return hwi, ef
+
+    hwi_arr, ef_arr = vmap(_hwi_ef_at_t)(time_arr, le_arr, iopc_arr, ppgr_arr)
+    result["hwi"] = hwi_arr
+    result["ef"] = ef_arr
+
+    # Discounted objectives (for Pareto front display and multi-obj comparison).
+    discount_weights = power(1.0 / (1.0 + DISCOUNT_RATE), time_arr - 1900.0)
+    obj_hwi = -jnp_sum(discount_weights * hwi_arr)
+    obj_ef = jnp_sum(discount_weights * ef_arr)
+    result["obj_hwi"] = obj_hwi
+    result["obj_ef"] = obj_ef
+    result["objective"] = obj_hwi
+
+    return result
 
 
 def run_bau_simulation(
@@ -760,8 +810,14 @@ def _plot_scenario_comparison(
 
     Two files are written to *output_dir*:
 
-    * ``{filename_prefix}_controls.pdf`` – all 7 control variables.
+    * ``{filename_prefix}_controls.pdf`` – the 3 industrial-output allocation
+      control variables (fioaa, fioac, fioas).
     * ``{filename_prefix}_outputs.pdf`` – 5 sector key outputs + EF + HWI.
+
+    For the calibrated scenario, the control-variable traces show the
+    **time-varying** values computed endogenously by the standard World3
+    model (not constant default values), giving a realistic comparison
+    baseline.
 
     Parameters
     ----------
@@ -845,8 +901,12 @@ def plot_comparison(result_hwi, result_ef, result_cal, years, output_dir):
 
     Saves two figures to *output_dir*:
 
-    * ``comparison_controls.pdf`` – all 7 control variables.
+    * ``comparison_controls.pdf`` – the 3 industrial-output allocation
+      control variables (fioaa, fioac, fioas).
     * ``comparison_outputs.pdf`` – 5 sector key outputs + EF + HWI.
+
+    The calibrated baseline shows time-varying fioaa/fioac/fioas trajectories
+    (computed endogenously by the standard World3 model), not constant defaults.
 
     Parameters
     ----------
@@ -906,7 +966,7 @@ def _build_scenario(
 
     Returns
     -------
-    tuple[MultiSimulationDiscipline, Scenario, DesignSpace]
+    tuple[MultiSimulationDiscipline, AllocationConstraintDiscipline, Scenario, DesignSpace]
     """
     n_pts = time_control_points.size
 
@@ -922,6 +982,8 @@ def _build_scenario(
     disc.add_differentiated_outputs(["objective"])
     disc.compile_jit(pre_run=False)
 
+    constraint_disc = AllocationConstraintDiscipline(n_pts)
+
     design_space = create_design_space()
     for var in CONTROL_VARS:
         lb, ub = CONTROL_BOUNDS[var]
@@ -935,25 +997,18 @@ def _build_scenario(
         )
 
     scenario = create_scenario(
-        [disc],
+        [disc, constraint_disc],
         formulation_name="MDF",
         objective_name="objective",
         design_space=design_space,
     )
 
-    # Model-consistency constraint: fioaa + fioac + fioas <= 1.0 at each
-    # control point so that the fraction of IO allocated to industry
-    # (fioai = 1 - fioaa - fioac - fioas) remains non-negative.
-    # GEMSEO expects constraints as outputs of a discipline, so we add this
-    # via the scenario's constraint system where available.
-    # As a practical measure, the upper bounds already respect:
-    #   max(fioaa) + max(fioac) + max(fioas) = 0.4 + 0.9 + 0.3 = 1.6
-    # which can violate the constraint, therefore we rely on the optimizer
-    # respecting the bounds and the default starting point satisfying it.
-    # A tighter bound on fioac is also a valid approach; here we document
-    # the requirement for future constraint implementation.
+    # Feasibility constraint: fioaa + fioac + fioas <= 1.0 at each control
+    # point (ensures fioai = 1 - fioaa - fioac - fioas >= 0).
+    # SLSQP handles this linear inequality constraint natively.
+    scenario.add_constraint("allocation_constraint", constraint_type="ineq")
 
-    return disc, scenario, design_space
+    return disc, constraint_disc, scenario, design_space
 
 
 def run_scenario_hwi(
@@ -969,9 +1024,10 @@ def run_scenario_hwi(
     """Run the HWI maximization scenario.
 
     Maximizes the cumulative time-discounted Human Welfare Index over the
-    simulation horizon [*time_initial*, *time_final*] using all 7 control
-    variables.  The optimization starts from year 2000 by default, using the
-    calibrated model's state at that year as the initial condition.
+    simulation horizon [*time_initial*, *time_final*] using the 3 industrial-
+    output allocation control variables (fioaa, fioac, fioas).  The optimization
+    starts from year 2000 by default, using the calibrated model's state at
+    that year as the initial condition.
 
     Parameters
     ----------
@@ -1045,7 +1101,7 @@ def run_scenario_hwi(
     else:
         raise ValueError(f"No initial state available for time_initial={time_initial!r}")
 
-    disc, scenario, design_space = _build_scenario(
+    disc, constraint_disc, scenario, design_space = _build_scenario(
         objective_name="hwi",
         time_initial=time_initial,
         time_final=time_final,
@@ -1056,10 +1112,8 @@ def run_scenario_hwi(
     )
 
     scenario.execute(
-        algo_name="L-BFGS-B",
+        algo_name="SLSQP",
         max_iter=max_iter,
-        xtol_rel=1e-4,
-        ftol_rel=1e-6,
     )
 
     # Evaluate at optimal point
@@ -1103,9 +1157,10 @@ def run_scenario_ef(
     """Run the EF minimization scenario.
 
     Minimizes the cumulative time-discounted Ecological Footprint over the
-    simulation horizon [*time_initial*, *time_final*] using all 7 control
-    variables.  The optimization starts from year 2000 by default, using the
-    calibrated model's state at that year as the initial condition.
+    simulation horizon [*time_initial*, *time_final*] using the 3 industrial-
+    output allocation control variables (fioaa, fioac, fioas).  The optimization
+    starts from year 2000 by default, using the calibrated model's state at
+    that year as the initial condition.
 
     Parameters
     ----------
@@ -1169,7 +1224,7 @@ def run_scenario_ef(
     else:
         raise ValueError(f"No initial state available for time_initial={time_initial!r}")
 
-    disc, scenario, design_space = _build_scenario(
+    disc, constraint_disc, scenario, design_space = _build_scenario(
         objective_name="ef",
         time_initial=time_initial,
         time_final=time_final,
@@ -1180,10 +1235,8 @@ def run_scenario_ef(
     )
 
     scenario.execute(
-        algo_name="L-BFGS-B",
+        algo_name="SLSQP",
         max_iter=max_iter,
-        xtol_rel=1e-4,
-        ftol_rel=1e-6,
     )
 
     # Evaluate at optimal point

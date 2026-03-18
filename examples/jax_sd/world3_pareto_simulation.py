@@ -39,16 +39,23 @@ Boundary Intersection) algorithm.  Each NBI sub-problem is solved with the
 **SLSQP** method, which natively handles the bound and linear inequality
 constraints present in the World3 control-variable problem.
 
-Seven control variables drive the optimisation (piecewise-linear trajectories
+Three control variables drive the optimisation (piecewise-linear trajectories
 with one value per decade):
 
-Agriculture : falm, fiald, fioaa
+Agriculture : fioaa
 Capital     : fioac, fioas
-Population  : dcfs, fsafc
+
+A feasibility constraint ``fioaa + fioac + fioas <= 1.0`` is enforced at
+every control point, ensuring that the fraction of industrial output
+allocated to industry (``fioai = 1 - fioaa - fioac - fioas``) remains
+non-negative.
 
 A first-order lag (τ = :data:`CONTROL_DELAY_TAU` years) is applied to the
 interpolated control trajectories before they enter the World3 ODE, smoothing
 abrupt step-changes between control points.
+
+The calibrated baseline shows **time-varying** fioaa/fioac/fioas trajectories
+computed endogenously by the standard World3 model.
 """
 
 import os
@@ -69,6 +76,7 @@ from jax.numpy import stack
 from matplotlib import pyplot as plt
 
 # Reuse everything from the single-objective multi-variable module.
+from world3_multi_opt_simulation import AllocationConstraintDiscipline
 from world3_multi_opt_simulation import CONTROL_BOUNDS
 from world3_multi_opt_simulation import CONTROL_DEFAULTS
 from world3_multi_opt_simulation import CONTROL_VARS
@@ -227,6 +235,8 @@ def run_pareto_scenario(
     pareto_disc = ParetoObjectiveDiscipline()
     pareto_disc.compile_jit(pre_run=False)
 
+    constraint_disc = AllocationConstraintDiscipline(n_pts)
+
     # ------------------------------------------------------------------
     # Design space
     # ------------------------------------------------------------------
@@ -247,12 +257,18 @@ def run_pareto_scenario(
     # ------------------------------------------------------------------
     # Use MDF formulation with the vector-valued pareto_obj as the single
     # objective.  MNBI will decompose the 2-D objective internally.
+    # The AllocationConstraintDiscipline enforces fioaa + fioac + fioas <= 1.0
+    # at every control point (passed to each SLSQP sub-problem by MNBI).
     scenario = create_scenario(
-        [sim_disc, pareto_disc],
+        [sim_disc, pareto_disc, constraint_disc],
         formulation_name="MDF",
         objective_name="pareto_obj",
         design_space=design_space,
     )
+
+    # Feasibility constraint: fioaa + fioac + fioas <= 1.0 at each control
+    # point (ensures fioai = 1 - fioaa - fioac - fioas >= 0).
+    scenario.add_constraint("allocation_constraint", constraint_type="ineq")
 
     # ------------------------------------------------------------------
     # Execute with mNBI + SLSQP
