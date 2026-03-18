@@ -49,6 +49,8 @@ Model consistency constraint:
 import json
 import os
 import pickle
+import sys
+from pathlib import Path
 
 from gemseo import configure_logger
 from gemseo import create_design_space
@@ -56,6 +58,12 @@ from gemseo import create_scenario
 from numpy import array as np_array
 from numpy import ones as np_ones
 from numpy import linspace
+
+# Make world3_calibration importable when this module is imported directly
+# (both scripts live in the same examples/jax_sd/ directory).
+_EXAMPLES_DIR = str(Path(__file__).parent)
+if _EXAMPLES_DIR not in sys.path:
+    sys.path.insert(0, _EXAMPLES_DIR)
 
 from jax import jit
 from jax import vmap
@@ -195,7 +203,6 @@ def multi_exogenous_array(
     time_array,
     time_control_points,
     control_points_dict,
-    cubic=False,
     bounds=None,
     time_step=1.0,
     delay_tau=None,
@@ -210,8 +217,6 @@ def multi_exogenous_array(
         Times at which control values are specified.
     control_points_dict : dict
         Mapping from variable name to its control-point values array.
-    cubic : bool
-        Unused; kept for backward compatibility.
     bounds : dict or None
         Optional lower/upper bounds per variable for clipping.
     time_step : float
@@ -581,24 +586,148 @@ class MultiSimulationDiscipline(JAXDiscipline):
 
 
 # ---------------------------------------------------------------------------
-# BAU simulation helper
+# Baseline / calibrated comparison helpers
 # ---------------------------------------------------------------------------
+
+# Control points covering the full 1900–2100 simulation horizon (decadal).
+_TIME_CONTROL_POINTS_1900 = np_array([
+    1900., 1910., 1920., 1930., 1940., 1950.,
+    1960., 1970., 1980., 1990., 2000., 2010.,
+    2020., 2030., 2040., 2050., 2060., 2070.,
+    2080., 2090., 2100.,
+])
+
+# Control points for optimisation windows starting in 2000.
+_TIME_CONTROL_POINTS_2000 = np_array([
+    2000., 2010., 2020., 2030., 2040., 2050.,
+    2060., 2070., 2080., 2090., 2100.,
+])
+
+
+def extract_state_at_year(sim_result, target_year, state_names, time_initial=1900.0, time_step=1.0):
+    """Extract the World3 state dictionary at a specific simulation year.
+
+    Parameters
+    ----------
+    sim_result : dict
+        Simulation result as returned by :meth:`MultiSimulationDiscipline.simulation`
+        or :func:`run_calibrated_comparison`.  Each key maps to a 1-D (or 2-D
+        for multi-order delays) array over simulation timesteps.
+    target_year : float
+        Year for which the state is requested.  Must fall within the simulation
+        window.
+    state_names : list[str]
+        Ordered list of state variable names (e.g. ``WorldOptMulti().states``).
+    time_initial : float
+        Simulation start year (used to compute the time index).
+    time_step : float
+        Integration step size in years.
+
+    Returns
+    -------
+    dict
+        Mapping from each state name to its value at *target_year*.  Multi-order
+        delay states (e.g. ``ppgr_delay``, shape ``(n, order)``) are returned as
+        a Python list of floats.
+    """
+    idx = int(round((target_year - time_initial) / time_step))
+    state = {}
+    for s in state_names:
+        v = sim_result[s][idx]
+        if hasattr(v, "tolist"):
+            state[s] = v.tolist()
+        elif hasattr(v, "__len__"):
+            state[s] = list(float(x) for x in v)
+        else:
+            state[s] = float(v)
+    return state
+
+
+def run_calibrated_comparison(
+    calibrated_constants_dict=None,
+    time_initial=1900.0,
+    time_final=2100.0,
+    time_step=1.0,
+):
+    """Run WorldOptMulti with default controls as the calibrated (or BAU) baseline.
+
+    Runs the WorldOptMulti model from *time_initial* to *time_final* with all
+    seven control variables held at their :data:`CONTROL_DEFAULTS` values.
+    If *calibrated_constants_dict* is provided, those constants replace the
+    nominal World3 values, producing a calibrated-model trajectory; otherwise
+    the nominal constants are used (equivalent to a BAU run).
+
+    The result is used in two ways:
+
+    1. **Comparison plots** – passed as the reference trajectory alongside
+       optimised scenarios.
+    2. **Starting state** – :func:`extract_state_at_year` extracts the state
+       at the optimisation start year (e.g. 2000) so that optimisation begins
+       from a physically consistent point.
+
+    Parameters
+    ----------
+    calibrated_constants_dict : dict or None
+        Mapping ``{constant_name: value}`` of calibrated World3 constants.
+        Keys not present in the module-level :data:`constants` dict are
+        silently ignored.  When ``None``, nominal constants are used.
+    time_initial : float
+        Simulation start year (1900.0).  Always starts from 1900 so that the
+        full trajectory is available for state extraction at any year.
+    time_final : float
+        Simulation end year.
+    time_step : float
+        Integration step size (years).
+
+    Returns
+    -------
+    dict
+        Full simulation result keyed by variable name.
+    """
+    # Build static inputs: start from nominal constants, then override with
+    # calibrated values for any key that the WorldOptMulti model recognises.
+    opt_constants = dict(constants)
+    if calibrated_constants_dict is not None:
+        for name, val in calibrated_constants_dict.items():
+            if name in opt_constants:
+                opt_constants[name] = val
+
+    static_inputs = {}
+    static_inputs.update(opt_constants)
+    static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
+
+    # Full-horizon simulation always starts from 1900.
+    disc = MultiSimulationDiscipline(
+        time_initial=1900.0,
+        time_final=time_final,
+        time_step=time_step,
+        initial_state=initial_state_1900,
+        static_inputs=static_inputs,
+        time_control_points=_TIME_CONTROL_POINTS_1900,
+        objective="hwi",
+    )
+    default_input_data = {
+        f"{var}_control_points": np_ones(_TIME_CONTROL_POINTS_1900.shape) * CONTROL_DEFAULTS[var]
+        for var in CONTROL_VARS
+    }
+    return disc.simulation(default_input_data)
+
 
 def run_bau_simulation(
     time_initial=1900.0,
     time_final=2100.0,
     time_step=1.0,
 ):
-    """Run a Business-As-Usual (BAU) simulation with default control values.
+    """Run a Business-As-Usual (BAU) simulation with nominal (default) constants.
 
-    This baseline uses the same WorldOptMulti model but with all 7 control
-    variables held constant at their ``CONTROL_DEFAULTS`` values (no
-    optimization).
+    Thin wrapper around :func:`run_calibrated_comparison` with
+    ``calibrated_constants_dict=None`` for backward compatibility.
 
     Parameters
     ----------
     time_initial : float
-        Simulation start year.
+        Unused (retained for API compatibility).  The simulation always runs
+        from 1900.0.
     time_final : float
         Simulation end year.
     time_step : float
@@ -609,41 +738,11 @@ def run_bau_simulation(
     dict
         Simulation results at each time step.
     """
-    static_inputs = {}
-    static_inputs.update({name: value for name, value in constants.items()})
-    static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
-
-    if time_initial == 1900.0:
-        time_control_points = np_array([
-            1900., 1910., 1920., 1930., 1940., 1950.,
-            1960., 1970., 1980., 1990., 2000., 2010.,
-            2020., 2030., 2040., 2050., 2060., 2070.,
-            2080., 2090., 2100.,
-        ])
-        init_state = initial_state_1900
-    elif time_initial == 2020.0:
-        with open("initial_2020_dict.json") as f:
-            init_state = json.load(f)
-        time_control_points = np_array([
-            2020., 2030., 2040., 2050., 2060., 2070., 2080., 2090., 2100.,
-        ])
-    else:
-        raise ValueError(f"No initial state available for time_initial={time_initial!r}")
-
-    disc = MultiSimulationDiscipline(
-        time_initial=time_initial,
+    return run_calibrated_comparison(
+        calibrated_constants_dict=None,
         time_final=time_final,
         time_step=time_step,
-        initial_state=init_state,
-        static_inputs=static_inputs,
-        time_control_points=time_control_points,
-        objective="hwi",
     )
-    default_input_data = {
-        f"{var}_control_points": np_ones(time_control_points.shape) * CONTROL_DEFAULTS[var]
-        for var in CONTROL_VARS
-    }
-    return disc.simulation(default_input_data)
 
 
 # ---------------------------------------------------------------------------
@@ -732,8 +831,8 @@ def _plot_scenario_comparison(
     plt.close(fig2)
 
 
-def plot_comparison(result_hwi, result_ef, result_bau, years, output_dir):
-    """Create three-way comparison plots (HWI-optimal, EF-optimal, BAU).
+def plot_comparison(result_hwi, result_ef, result_cal, years, output_dir):
+    """Create three-way comparison plots (HWI-optimal, EF-optimal, Calibrated).
 
     Saves two figures to *output_dir*:
 
@@ -746,15 +845,15 @@ def plot_comparison(result_hwi, result_ef, result_bau, years, output_dir):
         Results from :func:`run_scenario_hwi`.
     result_ef : dict
         Results from :func:`run_scenario_ef`.
-    result_bau : dict
-        Results from :func:`run_bau_simulation`.
+    result_cal : dict
+        Results from :func:`run_calibrated_comparison` (calibrated baseline).
     years : list[int]
         Year axis.
     output_dir : str
         Directory in which to save the figures.
     """
     results_dict = {
-        "BAU":        (result_bau, "black",     "--"),
+        "Calibrated":  (result_cal, "black",     "--"),
         "HWI-optimal": (result_hwi, "green",    "-"),
         "EF-optimal":  (result_ef,  "steelblue", "-"),
     }
@@ -763,7 +862,7 @@ def plot_comparison(result_hwi, result_ef, result_bau, years, output_dir):
         years,
         output_dir,
         filename_prefix="comparison",
-        title_prefix="HWI-optimal vs EF-optimal vs BAU",
+        title_prefix="HWI-optimal vs EF-optimal vs Calibrated",
     )
 
 
@@ -849,33 +948,48 @@ def _build_scenario(
 
 
 def run_scenario_hwi(
-    time_initial=1900.0,
+    time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
     max_iter=500,
     output_dir="./world3_multi_opt_hwi",
-    bau_result=None,
+    cal_result=None,
+    calibrated_constants_dict=None,
+    initial_state=None,
 ):
     """Run the HWI maximization scenario.
 
     Maximizes the cumulative time-discounted Human Welfare Index over the
-    simulation horizon using all 7 control variables.
+    simulation horizon [*time_initial*, *time_final*] using all 7 control
+    variables.  The optimization starts from year 2000 by default, using the
+    calibrated model's state at that year as the initial condition.
 
     Parameters
     ----------
     time_initial : float
-        Simulation start year.
+        Optimization start year (default 2000.0).
     time_final : float
-        Simulation end year.
+        Optimization end year.
     time_step : float
         Integration step (e.g. 1.0 year).
     max_iter : int
         Maximum optimizer iterations.
     output_dir : str
         Directory for saving results.
-    bau_result : dict or None
-        If provided, the BAU simulation result is added to the plots for
-        comparison.
+    cal_result : dict or None
+        Pre-computed calibrated comparison simulation (1900–2100) from
+        :func:`run_calibrated_comparison`.  When provided, it is used both to
+        derive the initial state at *time_initial* (if *initial_state* is None)
+        and as the comparison trajectory in the output plots.
+        When None and *time_initial* == 2000.0, a default calibrated run is
+        performed internally.
+    calibrated_constants_dict : dict or None
+        Calibrated World3 constants (used when *cal_result* is not supplied to
+        run the internal calibrated comparison, and to build the optimization
+        model static inputs).
+    initial_state : dict or None
+        Explicit initial state dict.  When None, the state is extracted from
+        *cal_result* at *time_initial*.
 
     Returns
     -------
@@ -887,24 +1001,38 @@ def run_scenario_hwi(
     if not os.path.isdir(output_dir):
         os.mkdir(output_dir)
 
+    # ------------------------------------------------------------------
+    # Build static inputs (constants + tables) for the optimization model
+    # ------------------------------------------------------------------
+    opt_constants = dict(constants)
+    if calibrated_constants_dict is not None:
+        for name, val in calibrated_constants_dict.items():
+            if name in opt_constants:
+                opt_constants[name] = val
     static_inputs = {}
-    static_inputs.update({name: value for name, value in constants.items()})
+    static_inputs.update(opt_constants)
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
+    # ------------------------------------------------------------------
+    # Determine initial state and control-point grid
+    # ------------------------------------------------------------------
     if time_initial == 1900.0:
-        time_control_points = np_array([
-            1900., 1910., 1920., 1930., 1940., 1950.,
-            1960., 1970., 1980., 1990., 2000., 2010.,
-            2020., 2030., 2040., 2050., 2060., 2070.,
-            2080., 2090., 2100.,
-        ])
+        time_control_points = _TIME_CONTROL_POINTS_1900
         init_state = initial_state_1900
-    elif time_initial == 2020.0:
-        with open("initial_2020_dict.json") as f:
-            init_state = json.load(f)
-        time_control_points = np_array([
-            2020., 2030., 2040., 2050., 2060., 2070., 2080., 2090., 2100.,
-        ])
+    elif time_initial == 2000.0:
+        time_control_points = _TIME_CONTROL_POINTS_2000
+        if initial_state is not None:
+            init_state = initial_state
+        else:
+            if cal_result is None:
+                cal_result = run_calibrated_comparison(
+                    calibrated_constants_dict=calibrated_constants_dict,
+                    time_final=time_final,
+                    time_step=time_step,
+                )
+            init_state = extract_state_at_year(
+                cal_result, 2000.0, WorldOptMulti().states, 1900.0, time_step
+            )
     else:
         raise ValueError(f"No initial state available for time_initial={time_initial!r}")
 
@@ -936,8 +1064,8 @@ def run_scenario_hwi(
 
     # Build scenario dict for the plotting helper
     results_dict = {"HWI-optimal": (result_opt, "green", "-")}
-    if bau_result is not None:
-        results_dict = {"BAU": (bau_result, "black", "--"), **results_dict}
+    if cal_result is not None:
+        results_dict = {"Calibrated": (cal_result, "black", "--"), **results_dict}
 
     _plot_scenario_comparison(
         results_dict,
@@ -954,33 +1082,42 @@ def run_scenario_hwi(
 
 
 def run_scenario_ef(
-    time_initial=1900.0,
+    time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
     max_iter=500,
     output_dir="./world3_multi_opt_ef",
-    bau_result=None,
+    cal_result=None,
+    calibrated_constants_dict=None,
+    initial_state=None,
 ):
     """Run the EF minimization scenario.
 
     Minimizes the cumulative time-discounted Ecological Footprint over the
-    simulation horizon using all 7 control variables.
+    simulation horizon [*time_initial*, *time_final*] using all 7 control
+    variables.  The optimization starts from year 2000 by default, using the
+    calibrated model's state at that year as the initial condition.
 
     Parameters
     ----------
     time_initial : float
-        Simulation start year.
+        Optimization start year (default 2000.0).
     time_final : float
-        Simulation end year.
+        Optimization end year.
     time_step : float
         Integration step (years).
     max_iter : int
         Maximum optimizer iterations.
     output_dir : str
         Directory for saving results.
-    bau_result : dict or None
-        If provided, the BAU simulation result is added to the plots for
-        comparison.
+    cal_result : dict or None
+        Pre-computed calibrated comparison simulation (1900–2100) from
+        :func:`run_calibrated_comparison`.  Used to derive the initial state
+        at *time_initial* and as comparison trajectory in plots.
+    calibrated_constants_dict : dict or None
+        Calibrated World3 constants.
+    initial_state : dict or None
+        Explicit initial state dict.  When None, extracted from *cal_result*.
 
     Returns
     -------
@@ -992,24 +1129,34 @@ def run_scenario_ef(
     if not os.path.isdir(output_dir):
         os.mkdir(output_dir)
 
+    # Build static inputs
+    opt_constants = dict(constants)
+    if calibrated_constants_dict is not None:
+        for name, val in calibrated_constants_dict.items():
+            if name in opt_constants:
+                opt_constants[name] = val
     static_inputs = {}
-    static_inputs.update({name: value for name, value in constants.items()})
+    static_inputs.update(opt_constants)
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
+    # Determine initial state and control-point grid
     if time_initial == 1900.0:
-        time_control_points = np_array([
-            1900., 1910., 1920., 1930., 1940., 1950.,
-            1960., 1970., 1980., 1990., 2000., 2010.,
-            2020., 2030., 2040., 2050., 2060., 2070.,
-            2080., 2090., 2100.,
-        ])
+        time_control_points = _TIME_CONTROL_POINTS_1900
         init_state = initial_state_1900
-    elif time_initial == 2020.0:
-        with open("initial_2020_dict.json") as f:
-            init_state = json.load(f)
-        time_control_points = np_array([
-            2020., 2030., 2040., 2050., 2060., 2070., 2080., 2090., 2100.,
-        ])
+    elif time_initial == 2000.0:
+        time_control_points = _TIME_CONTROL_POINTS_2000
+        if initial_state is not None:
+            init_state = initial_state
+        else:
+            if cal_result is None:
+                cal_result = run_calibrated_comparison(
+                    calibrated_constants_dict=calibrated_constants_dict,
+                    time_final=time_final,
+                    time_step=time_step,
+                )
+            init_state = extract_state_at_year(
+                cal_result, 2000.0, WorldOptMulti().states, 1900.0, time_step
+            )
     else:
         raise ValueError(f"No initial state available for time_initial={time_initial!r}")
 
@@ -1041,8 +1188,8 @@ def run_scenario_ef(
 
     # Build scenario dict for the plotting helper
     results_dict = {"EF-optimal": (result_opt, "steelblue", "-")}
-    if bau_result is not None:
-        results_dict = {"BAU": (bau_result, "black", "--"), **results_dict}
+    if cal_result is not None:
+        results_dict = {"Calibrated": (cal_result, "black", "--"), **results_dict}
 
     _plot_scenario_comparison(
         results_dict,
@@ -1063,37 +1210,56 @@ def run_scenario_ef(
 # ---------------------------------------------------------------------------
 
 def main(
-    time_initial=1900.0,
+    time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
+    calibrated_constants_dict=None,
 ):
-    """Run BAU and both optimization scenarios, then save comparison plots.
+    """Run calibrated comparison and both optimization scenarios, then save plots.
+
+    Workflow
+    --------
+    1. Run :func:`run_calibrated_comparison` from 1900 to *time_final* using
+       *calibrated_constants_dict* (or nominal constants if None).
+    2. Extract the World3 state at *time_initial* (year 2000 by default) from
+       the calibrated simulation — this becomes the starting point for the
+       optimization.
+    3. Run the HWI maximization and EF minimization scenarios from *time_initial*.
+    4. Generate three-way comparison plots (HWI-optimal, EF-optimal, Calibrated).
 
     Parameters
     ----------
     time_initial : float
-        Simulation start year (1900.0 or 2020.0).
+        Optimization start year (default 2000.0).
     time_final : float
         Simulation end year.
     time_step : float
         Integration step (e.g. 1.0 year).
+    calibrated_constants_dict : dict or None
+        Calibrated World3 constants from :func:`world3_calibration.main`.
+        When None, nominal (BAU) constants are used as the baseline.
 
     Returns
     -------
     tuple[dict, dict, dict]
-        ``(result_hwi, result_ef, result_bau)``
+        ``(result_hwi, result_ef, cal_result)``
     """
     configure_logger()
 
     print("=" * 60)
-    print("BAU simulation (default control values)")
+    print("Calibrated baseline simulation (1900 → " + str(int(time_final)) + ")")
     print("=" * 60)
-    result_bau = run_bau_simulation(
-        time_initial=time_initial,
+    cal_result = run_calibrated_comparison(
+        calibrated_constants_dict=calibrated_constants_dict,
         time_final=time_final,
         time_step=time_step,
     )
-    print("BAU simulation complete.")
+    print("Calibrated baseline simulation complete.")
+
+    # Extract the state at time_initial for the optimization starting point
+    init_state = extract_state_at_year(
+        cal_result, time_initial, WorldOptMulti().states, 1900.0, time_step
+    )
 
     print()
     print("=" * 60)
@@ -1103,7 +1269,9 @@ def main(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
-        bau_result=result_bau,
+        cal_result=cal_result,
+        calibrated_constants_dict=calibrated_constants_dict,
+        initial_state=init_state,
     )
     print("HWI scenario complete.")
 
@@ -1115,7 +1283,9 @@ def main(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
-        bau_result=result_bau,
+        cal_result=cal_result,
+        calibrated_constants_dict=calibrated_constants_dict,
+        initial_state=init_state,
     )
     print("EF scenario complete.")
 
@@ -1124,10 +1294,10 @@ def main(
     comparison_dir = "./world3_multi_opt_comparison"
     if not os.path.isdir(comparison_dir):
         os.mkdir(comparison_dir)
-    plot_comparison(result_hwi, result_ef, result_bau, years, comparison_dir)
+    plot_comparison(result_hwi, result_ef, cal_result, years, comparison_dir)
     print(f"Three-way comparison plots saved to {comparison_dir!r}.")
 
-    return result_hwi, result_ef, result_bau
+    return result_hwi, result_ef, cal_result
 
 
 if __name__ == "__main__":

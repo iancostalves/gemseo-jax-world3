@@ -31,7 +31,7 @@ Both are formulated as *minimisation* objectives for the solver:
 - ``obj_hwi`` = −Σ discount(t)·HWI(t)   (minimising → maximises HWI)
 - ``obj_ef``  =  Σ discount(t)·EF(t)    (minimising → minimises EF)
 
-The discount weights use an annual discount rate of 3 % (same as the
+The discount weights use an annual discount rate of 2 % (same as the
 single-objective scenarios in :mod:`world3_multi_opt_simulation`).
 
 The exploration of the Pareto front uses GEMSEO's **mNBI** (modified Normal
@@ -51,7 +51,6 @@ interpolated control trajectories before they enter the World3 ODE, smoothing
 abrupt step-changes between control points.
 """
 
-import json
 import os
 import pickle
 
@@ -59,7 +58,6 @@ from gemseo import configure_logger
 from gemseo import create_design_space
 from gemseo import create_scenario
 from gemseo.algos.pareto.utils import compute_pareto_optimal_points
-from numpy import array as np_array
 from numpy import ones as np_ones
 from numpy import vstack as np_vstack
 from numpy import linspace as np_linspace
@@ -76,8 +74,12 @@ from world3_multi_opt_simulation import CONTROL_DEFAULTS
 from world3_multi_opt_simulation import CONTROL_VARS
 from world3_multi_opt_simulation import SECTOR_KEY_OUTPUTS  # noqa: F401 (re-exported)
 from world3_multi_opt_simulation import MultiSimulationDiscipline
+from world3_multi_opt_simulation import WorldOptMulti
 from world3_multi_opt_simulation import _plot_scenario_comparison
-from world3_multi_opt_simulation import run_bau_simulation
+from world3_multi_opt_simulation import run_calibrated_comparison
+from world3_multi_opt_simulation import extract_state_at_year
+from world3_multi_opt_simulation import _TIME_CONTROL_POINTS_1900
+from world3_multi_opt_simulation import _TIME_CONTROL_POINTS_2000
 
 from gemseo_jax.jax_discipline import JAXDiscipline
 
@@ -112,13 +114,15 @@ class ParetoObjectiveDiscipline(JAXDiscipline):
 # ---------------------------------------------------------------------------
 
 def run_pareto_scenario(
-    time_initial=1900.0,
+    time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
     n_sub_optim=11,
     sub_optim_max_iter=500,
     output_dir="./world3_pareto",
-    bau_result=None,
+    cal_result=None,
+    calibrated_constants_dict=None,
+    initial_state=None,
 ):
     """Compute the Pareto front between maximised HWI and minimised EF.
 
@@ -130,7 +134,8 @@ def run_pareto_scenario(
     Parameters
     ----------
     time_initial : float
-        Simulation start year (1900.0 or 2020.0).
+        Optimisation start year (default 2000.0).  The scenario begins from
+        the calibrated model's state at this year.
     time_final : float
         Simulation end year.
     time_step : float
@@ -142,9 +147,20 @@ def run_pareto_scenario(
         Maximum iterations for each SLSQP sub-problem.
     output_dir : str
         Directory for saving results and figures.
-    bau_result : dict or None
-        Pre-computed BAU simulation result.  When provided, BAU curves are
-        overlaid on the time-series comparison plots for each Pareto anchor.
+    cal_result : dict or None
+        Pre-computed calibrated comparison simulation (1900–2100) from
+        :func:`run_calibrated_comparison`.  When provided, it is used to
+        derive the initial state at *time_initial* (if *initial_state* is None)
+        and as the comparison trajectory in the combined Pareto plots.
+        When None and *time_initial* == 2000.0, a calibrated run is performed
+        internally.
+    calibrated_constants_dict : dict or None
+        Calibrated World3 constants.  Used in static inputs for the
+        optimisation model and (if *cal_result* is None) to produce the
+        calibrated comparison trajectory.
+    initial_state : dict or None
+        Explicit initial state dict.  When None, the state is extracted from
+        *cal_result* at *time_initial*.
 
     Returns
     -------
@@ -157,24 +173,34 @@ def run_pareto_scenario(
     if not os.path.isdir(output_dir):
         os.mkdir(output_dir)
 
+    # Build static inputs
+    opt_constants = dict(constants)
+    if calibrated_constants_dict is not None:
+        for name, val in calibrated_constants_dict.items():
+            if name in opt_constants:
+                opt_constants[name] = val
     static_inputs = {}
-    static_inputs.update({name: value for name, value in constants.items()})
+    static_inputs.update(opt_constants)
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
+    # Determine initial state and control-point grid
     if time_initial == 1900.0:
-        time_control_points = np_array([
-            1900., 1910., 1920., 1930., 1940., 1950.,
-            1960., 1970., 1980., 1990., 2000., 2010.,
-            2020., 2030., 2040., 2050., 2060., 2070.,
-            2080., 2090., 2100.,
-        ])
+        time_control_points = _TIME_CONTROL_POINTS_1900
         init_state = initial_state_1900
-    elif time_initial == 2020.0:
-        with open("initial_2020_dict.json") as f:
-            init_state = json.load(f)
-        time_control_points = np_array([
-            2020., 2030., 2040., 2050., 2060., 2070., 2080., 2090., 2100.,
-        ])
+    elif time_initial == 2000.0:
+        time_control_points = _TIME_CONTROL_POINTS_2000
+        if initial_state is not None:
+            init_state = initial_state
+        else:
+            if cal_result is None:
+                cal_result = run_calibrated_comparison(
+                    calibrated_constants_dict=calibrated_constants_dict,
+                    time_final=time_final,
+                    time_step=time_step,
+                )
+            init_state = extract_state_at_year(
+                cal_result, 2000.0, WorldOptMulti().states, 1900.0, time_step
+            )
     else:
         raise ValueError(f"No initial state available for time_initial={time_initial!r}")
 
@@ -330,8 +356,8 @@ def run_pareto_scenario(
         n_pareto = len(pareto_results)
         cmap = plt.cm.cool
         results_dict = {}
-        if bau_result is not None:
-            results_dict["BAU"] = (bau_result, "black", "--")
+        if cal_result is not None:
+            results_dict["Calibrated"] = (cal_result, "black", "--")
         for i, pareto_result in enumerate(pareto_results):
             color = cmap(i / max(n_pareto - 1, 1))
             results_dict[f"Pareto {i + 1}"] = (pareto_result, color, "-")
@@ -417,18 +443,27 @@ def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
 # ---------------------------------------------------------------------------
 
 def main(
-    time_initial=1900.0,
+    time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
     n_sub_optim=5,
     sub_optim_max_iter=500,
+    calibrated_constants_dict=None,
 ):
-    """Run BAU simulation and Pareto front exploration.
+    """Run calibrated comparison simulation and Pareto front exploration.
+
+    Workflow
+    --------
+    1. Run :func:`run_calibrated_comparison` from 1900 to *time_final* using
+       *calibrated_constants_dict* (or nominal constants if None).
+    2. Extract the World3 state at *time_initial* (year 2000 by default) from
+       the calibrated simulation — this becomes the optimisation starting point.
+    3. Run the Pareto front exploration (mNBI + SLSQP) from *time_initial*.
 
     Parameters
     ----------
     time_initial : float
-        Simulation start year (1900.0 or 2020.0).
+        Optimisation start year (default 2000.0).
     time_final : float
         Simulation end year.
     time_step : float
@@ -437,23 +472,31 @@ def main(
         Number of interior NBI sub-problems.
     sub_optim_max_iter : int
         Maximum SLSQP iterations per NBI sub-problem.
+    calibrated_constants_dict : dict or None
+        Calibrated World3 constants from :func:`world3_calibration.main`.
+        When None, nominal (BAU) constants are used as the baseline.
 
     Returns
     -------
     tuple[list[dict], dict]
-        ``(pareto_results, bau_result)``
+        ``(pareto_results, cal_result)``
     """
     configure_logger()
 
     print("=" * 60)
-    print("BAU simulation (default control values)")
+    print("Calibrated baseline simulation (1900 → " + str(int(time_final)) + ")")
     print("=" * 60)
-    bau_result = run_bau_simulation(
-        time_initial=time_initial,
+    cal_result = run_calibrated_comparison(
+        calibrated_constants_dict=calibrated_constants_dict,
         time_final=time_final,
         time_step=time_step,
     )
-    print("BAU simulation complete.")
+    print("Calibrated baseline simulation complete.")
+
+    # Extract the state at time_initial for the optimisation starting point
+    init_state = extract_state_at_year(
+        cal_result, time_initial, WorldOptMulti().states, 1900.0, time_step
+    )
 
     print()
     print("=" * 60)
@@ -465,11 +508,13 @@ def main(
         time_step=time_step,
         n_sub_optim=n_sub_optim,
         sub_optim_max_iter=sub_optim_max_iter,
-        bau_result=bau_result,
+        cal_result=cal_result,
+        calibrated_constants_dict=calibrated_constants_dict,
+        initial_state=init_state,
     )
     print(f"Pareto scenario complete: {len(pareto_results)} Pareto points found.")
 
-    return pareto_results, bau_result
+    return pareto_results, cal_result
 
 
 if __name__ == "__main__":
