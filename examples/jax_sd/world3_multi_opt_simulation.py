@@ -167,13 +167,13 @@ CONTROL_BOUNDS = {
 }
 
 # Annual discount rate for time-discounted objectives
-DISCOUNT_RATE = 0.03
+DISCOUNT_RATE = 0.02
 
 # Time constant (years) for the first-order lag applied to each control
 # variable after linear interpolation.  The lag smooths rapid changes in
 # the piecewise-linear control trajectories before they reach the World3
 # model, preventing numerical artefacts in the ODE integration.
-CONTROL_DELAY_TAU = 5.0
+CONTROL_DELAY_TAU = 25.0
 
 # One representative output per World3 sector used in comparison plots.
 # Format: (variable_name, y-axis label, sector name)
@@ -182,6 +182,7 @@ SECTOR_KEY_OUTPUTS = [
     ("iopc", "Industrial output per capita (USD/yr)",    "Capital"),
     ("ppolx", "Persistent pollution index",              "Pollution"),
     ("pop",  "Total population",                         "Population"),
+    ("le",   "life expectancy (yrs)",                    "Population"),
     ("nrfr", "Nonrenewable resource fraction remaining", "Resource"),
 ]
 
@@ -660,8 +661,8 @@ def _plot_scenario_comparison(
 
     Two files are written to *output_dir*:
 
-    * ``{filename_prefix}_controls.png`` – all 7 control variables.
-    * ``{filename_prefix}_outputs.png`` – 5 sector key outputs + EF + HWI.
+    * ``{filename_prefix}_controls.pdf`` – all 7 control variables.
+    * ``{filename_prefix}_outputs.pdf`` – 5 sector key outputs + EF + HWI.
 
     Parameters
     ----------
@@ -700,7 +701,7 @@ def _plot_scenario_comparison(
     fig.suptitle(f"{title_prefix}: control variables")
     fig.supxlabel("Year")
     fig.tight_layout()
-    fig.savefig(os.path.join(output_dir, f"{filename_prefix}_controls.png"))
+    fig.savefig(os.path.join(output_dir, f"{filename_prefix}_controls.pdf"))
     plt.close(fig)
 
     # ------------------------------------------------------------------ #
@@ -727,7 +728,7 @@ def _plot_scenario_comparison(
     fig2.suptitle(f"{title_prefix}: sector outputs, EF and HWI")
     fig2.supxlabel("Year")
     fig2.tight_layout()
-    fig2.savefig(os.path.join(output_dir, f"{filename_prefix}_outputs.png"))
+    fig2.savefig(os.path.join(output_dir, f"{filename_prefix}_outputs.pdf"))
     plt.close(fig2)
 
 
@@ -736,8 +737,8 @@ def plot_comparison(result_hwi, result_ef, result_bau, years, output_dir):
 
     Saves two figures to *output_dir*:
 
-    * ``comparison_controls.png`` – all 7 control variables.
-    * ``comparison_outputs.png`` – 5 sector key outputs + EF + HWI.
+    * ``comparison_controls.pdf`` – all 7 control variables.
+    * ``comparison_outputs.pdf`` – 5 sector key outputs + EF + HWI.
 
     Parameters
     ----------
@@ -811,6 +812,7 @@ def _build_scenario(
         objective=objective_name,
     )
     disc.add_differentiated_outputs(["objective"])
+    disc.compile_jit(pre_run=False)
 
     design_space = create_design_space()
     for var in CONTROL_VARS:

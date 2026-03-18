@@ -58,8 +58,15 @@ import pickle
 from gemseo import configure_logger
 from gemseo import create_design_space
 from gemseo import create_scenario
+from gemseo.algos.pareto.utils import compute_pareto_optimal_points
 from numpy import array as np_array
 from numpy import ones as np_ones
+from numpy import vstack as np_vstack
+from numpy import linspace as np_linspace
+from numpy import argmin as np_argmin
+from numpy import abs as np_abs
+
+from jax.numpy import stack
 
 from matplotlib import pyplot as plt
 
@@ -70,12 +77,35 @@ from world3_multi_opt_simulation import CONTROL_VARS
 from world3_multi_opt_simulation import SECTOR_KEY_OUTPUTS  # noqa: F401 (re-exported)
 from world3_multi_opt_simulation import MultiSimulationDiscipline
 from world3_multi_opt_simulation import _plot_scenario_comparison
-from world3_multi_opt_simulation import plot_comparison
 from world3_multi_opt_simulation import run_bau_simulation
+
+from gemseo_jax.jax_discipline import JAXDiscipline
 
 from jax_sd.world3.world3 import constants
 from jax_sd.world3.world3 import initial_state as initial_state_1900
 from jax_sd.world3.world3 import tables
+
+
+class ParetoObjectiveDiscipline(JAXDiscipline):
+    """Thin wrapper that combines obj_hwi and obj_ef into a single 2-D vector.
+
+    GEMSEO 6.x MNBI expects one vector-valued objective (``dim >= 2``).
+    This discipline takes the two scalar objectives produced by
+    :class:`MultiSimulationDiscipline` and stacks them into a single
+    ``pareto_obj`` array of shape ``(2,)``.
+    """
+
+    def __init__(self):
+        def _combine(input_data):
+            pareto_obj = stack([input_data["obj_hwi"], input_data["obj_ef"]])
+            return {"pareto_obj": pareto_obj}
+
+        super().__init__(
+            function=_combine,
+            input_names=["obj_hwi", "obj_ef"],
+            output_names=["pareto_obj"],
+            default_inputs={"obj_hwi": 0.0, "obj_ef": 0.0},
+        )
 
 # ---------------------------------------------------------------------------
 # Pareto scenario runner
@@ -151,13 +181,13 @@ def run_pareto_scenario(
     n_pts = time_control_points.size
 
     # ------------------------------------------------------------------
-    # Discipline
+    # Disciplines
     # ------------------------------------------------------------------
-    # The MultiSimulationDiscipline always outputs both obj_hwi and obj_ef.
-    # For the Pareto scenario we set objective="hwi" to avoid GEMSEO
-    # complaints about an undefined primary objective; the actual mNBI
-    # formulation only uses obj_hwi and obj_ef.
-    disc = MultiSimulationDiscipline(
+    # The MultiSimulationDiscipline outputs both obj_hwi and obj_ef as
+    # separate scalars.  GEMSEO 6.x MNBI expects a *single* vector-valued
+    # objective, so we chain a thin combiner discipline that stacks the
+    # two scalars into ``pareto_obj`` of shape (2,).
+    sim_disc = MultiSimulationDiscipline(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
@@ -166,7 +196,10 @@ def run_pareto_scenario(
         time_control_points=time_control_points,
         objective="hwi",
     )
-    disc.add_differentiated_outputs(["obj_hwi", "obj_ef"])
+    sim_disc.compile_jit(pre_run=False)
+
+    pareto_disc = ParetoObjectiveDiscipline()
+    pareto_disc.compile_jit(pre_run=False)
 
     # ------------------------------------------------------------------
     # Design space
@@ -186,16 +219,14 @@ def run_pareto_scenario(
     # ------------------------------------------------------------------
     # Scenario
     # ------------------------------------------------------------------
-    # Use MDF formulation with obj_hwi as the primary objective.
-    # The second objective (obj_ef) is added via add_objective so that
-    # the mNBI algorithm can form the bi-objective Pareto problem.
+    # Use MDF formulation with the vector-valued pareto_obj as the single
+    # objective.  MNBI will decompose the 2-D objective internally.
     scenario = create_scenario(
-        [disc],
+        [sim_disc, pareto_disc],
         formulation_name="MDF",
-        objective_name="obj_hwi",
+        objective_name="pareto_obj",
         design_space=design_space,
     )
-    scenario.add_objective("obj_ef")
 
     # ------------------------------------------------------------------
     # Execute with mNBI + SLSQP
@@ -208,6 +239,7 @@ def run_pareto_scenario(
     # sub_optim_max_iter: iteration budget per NBI sub-problem
     scenario.execute(
         algo_name="MNBI",
+        max_iter=sub_optim_max_iter * (n_sub_optim + 2),  # total iteration budget across all sub-problems
         n_sub_optim=n_sub_optim,
         sub_optim_algo="SLSQP",
         sub_optim_max_iter=sub_optim_max_iter,
@@ -216,25 +248,69 @@ def run_pareto_scenario(
     # ------------------------------------------------------------------
     # Collect Pareto-optimal results
     # ------------------------------------------------------------------
-    problem = scenario.formulation.opt_problem
+    # Step 1: extract all (x_vect, pareto_obj) pairs from the database.
+    problem = scenario.formulation.optimization_problem
     database = problem.database
 
-    pareto_results = []
-    for x_vect in database.keys():
-        data = database[x_vect]
-        if "obj_hwi" not in data or "obj_ef" not in data:
+    all_x = []
+    all_obj = []
+    for x_hash, data in database.items():
+        x_vect = (
+            x_hash.unwrap()
+            if hasattr(x_hash, "unwrap")
+            else x_hash.array if hasattr(x_hash, "array") else x_hash
+        )
+        pareto_val = data.get("pareto_obj", None)
+        if pareto_val is None or len(pareto_val) < 2:
             continue
-        # Re-evaluate discipline at this design point to get full time series
+        all_x.append(x_vect)
+        all_obj.append([float(pareto_val[0]), float(pareto_val[1])])
+
+    if not all_obj:
+        print("WARNING: No pareto_obj entries found in the database.")
+        return []
+
+    obj_array = np_vstack(all_obj)  # shape (N, 2)
+
+    # Step 2: keep only Pareto-efficient points (non-dominated).
+    is_pareto = compute_pareto_optimal_points(obj_array)
+    pareto_x = [x for x, flag in zip(all_x, is_pareto) if flag]
+    pareto_obj = obj_array[is_pareto]
+    # Keep a copy of ALL Pareto-efficient objectives for the front plot.
+    all_pareto_obj = pareto_obj.copy()
+
+    print(f"Pareto-efficient points: {len(pareto_x)} / {len(all_x)} total evaluations")
+
+    # Step 3: subsample to at most (n_sub_optim + 2) well-spaced points
+    # along the obj_hwi axis so that re-evaluation stays fast.
+    max_points = n_sub_optim + 2
+    if len(pareto_x) > max_points:
+        # Pick well-spaced points along the first objective axis
+        hwi_vals = pareto_obj[:, 0]
+        targets = np_linspace(hwi_vals.min(), hwi_vals.max(), max_points)
+        selected_idx = []
+        used = set()
+        for t in targets:
+            idx = int(np_argmin(np_abs(hwi_vals - t)))
+            if idx not in used:
+                selected_idx.append(idx)
+                used.add(idx)
+        pareto_x = [pareto_x[i] for i in selected_idx]
+        pareto_obj = pareto_obj[selected_idx]
+
+    # Step 4: re-evaluate sim_disc only for the selected Pareto points.
+    pareto_results = []
+    for x_vect, obj_vals in zip(pareto_x, pareto_obj):
         input_pt = {
-            f"{var}_control_points": x_vect[
-                i * n_pts: (i + 1) * n_pts
-            ]
+            f"{var}_control_points": x_vect[i * n_pts: (i + 1) * n_pts]
             for i, var in enumerate(CONTROL_VARS)
         }
-        result = disc.simulation(input_pt)
+        result = sim_disc.simulation(input_pt)
+        result["obj_hwi"] = float(obj_vals[0])
+        result["obj_ef"] = float(obj_vals[1])
         pareto_results.append(result)
 
-    # Sort by obj_hwi ascending (leftmost = best EF, rightmost = best HWI)
+    # Sort by obj_hwi ascending (most negative = best HWI last; best EF first)
     pareto_results.sort(key=lambda r: float(r["obj_hwi"]))
 
     # ------------------------------------------------------------------
@@ -245,33 +321,27 @@ def run_pareto_scenario(
     with open(os.path.join(output_dir, "pareto_data.pickle"), "wb") as f:
         pickle.dump(pareto_results, f)
 
-    # Pareto front scatter plot
-    _plot_pareto_front(pareto_results, output_dir)
+    # Pareto front scatter plot — show ALL Pareto-efficient points
+    _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=all_pareto_obj)
 
-    # Time-series plots for the two anchor solutions (best HWI, best EF)
+    # Combined plot with all Pareto points on the same figures,
+    # coloured with the 'cool' colormap (cyan → magenta).
     if pareto_results:
-        result_ef_anchor = pareto_results[0]   # min obj_ef  → best EF
-        result_hwi_anchor = pareto_results[-1]  # min obj_hwi → best HWI
-
-        # Per-anchor comparison with BAU
-        for anchor_result, label, prefix, color in [
-            (result_hwi_anchor, "HWI-optimal", "pareto_hwi_anchor", "green"),
-            (result_ef_anchor,  "EF-optimal",  "pareto_ef_anchor",  "steelblue"),
-        ]:
-            rd = {label: (anchor_result, color, "-")}
-            if bau_result is not None:
-                rd = {"BAU": (bau_result, "black", "--"), **rd}
-            _plot_scenario_comparison(
-                rd,
-                years,
-                output_dir,
-                filename_prefix=prefix,
-                title_prefix=f"Pareto anchor: {label}",
-            )
-
-        # Three-way comparison (HWI-anchor, EF-anchor, BAU)
+        n_pareto = len(pareto_results)
+        cmap = plt.cm.cool
+        results_dict = {}
         if bau_result is not None:
-            plot_comparison(result_hwi_anchor, result_ef_anchor, bau_result, years, output_dir)
+            results_dict["BAU"] = (bau_result, "black", "--")
+        for i, pareto_result in enumerate(pareto_results):
+            color = cmap(i / max(n_pareto - 1, 1))
+            results_dict[f"Pareto {i + 1}"] = (pareto_result, color, "-")
+        _plot_scenario_comparison(
+            results_dict,
+            years,
+            output_dir,
+            filename_prefix="pareto_all_points",
+            title_prefix="All Pareto points",
+        )
 
     return pareto_results
 
@@ -280,33 +350,65 @@ def run_pareto_scenario(
 # Plotting
 # ---------------------------------------------------------------------------
 
-def _plot_pareto_front(pareto_results, output_dir):
+def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
     """Plot and save the EF–HWI Pareto front.
 
     Parameters
     ----------
     pareto_results : list[dict]
-        List of simulation result dicts sorted by ``obj_hwi``.
+        List of simulation result dicts sorted by ``obj_hwi``
+        (subsampled points that were re-evaluated).
     output_dir : str
         Directory in which to save the figure.
+    all_pareto_obj : ndarray or None
+        Full array of shape ``(N, 2)`` with ``[obj_hwi, obj_ef]`` for every
+        Pareto-efficient point found in the database.  When provided, these
+        are shown as a light scatter behind the highlighted subsampled points.
     """
-    if not pareto_results:
+    if not pareto_results and all_pareto_obj is None:
         return
 
-    # Convert stored objectives back to intuitive direction
-    # obj_hwi = -∑ discount·HWI  → positive discounted HWI = -obj_hwi
-    # obj_ef  =  ∑ discount·EF   → remains positive
-    hwi_vals = [-float(r["obj_hwi"]) for r in pareto_results]
-    ef_vals  = [float(r["obj_ef"])   for r in pareto_results]
-
     fig, ax = plt.subplots(figsize=(8, 6))
-    ax.plot(hwi_vals, ef_vals, "o-", color="purple", lw=2, ms=6)
+
+    # Layer 1: all Pareto-efficient points (light scatter)
+    if all_pareto_obj is not None and len(all_pareto_obj) > 0:
+        all_hwi = -all_pareto_obj[:, 0]  # flip sign for intuitive axis
+        all_ef = all_pareto_obj[:, 1]
+        # Sort for a clean connected line
+        sort_idx = all_hwi.argsort()
+        ax.plot(
+            all_hwi[sort_idx], all_ef[sort_idx],
+            "-", color="plum", lw=1, alpha=0.6, label=f"All Pareto points ({len(all_hwi)})",
+        )
+        ax.scatter(
+            all_hwi, all_ef,
+            s=15, color="plum", alpha=0.6, zorder=2,
+        )
+
+    # Layer 2: subsampled (re-evaluated) points — larger connected markers
+    if pareto_results:
+        hwi_vals = [-float(r["obj_hwi"]) for r in pareto_results]
+        ef_vals  = [float(r["obj_ef"])   for r in pareto_results]
+        ax.plot(
+            hwi_vals, ef_vals,
+            "o-", color="purple", lw=2, ms=8, zorder=3,
+            label=f"Selected points ({len(hwi_vals)})",
+        )
+        # Annotate each selected point with its index
+        for i, (h, e) in enumerate(zip(hwi_vals, ef_vals)):
+            ax.annotate(
+                f" {i + 1}", (h, e),
+                fontsize=8, color="purple", fontweight="bold",
+                zorder=4,
+            )
+
     ax.set_xlabel("Discounted HWI (higher = better)")
     ax.set_ylabel("Discounted EF (lower = better)")
     ax.set_title("Pareto front: Human Welfare Index vs Ecological Footprint")
+    ax.legend(loc="best", fontsize=9)
     ax.grid(True, alpha=0.3)
     fig.tight_layout()
-    fig.savefig(os.path.join(output_dir, "pareto_front.png"))
+    fig.savefig(os.path.join(output_dir, "pareto_front.pdf"))
     plt.close(fig)
 
 
@@ -318,7 +420,7 @@ def main(
     time_initial=1900.0,
     time_final=2100.0,
     time_step=1.0,
-    n_sub_optim=11,
+    n_sub_optim=5,
     sub_optim_max_iter=500,
 ):
     """Run BAU simulation and Pareto front exploration.
