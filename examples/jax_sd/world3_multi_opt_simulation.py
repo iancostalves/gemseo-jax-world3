@@ -175,7 +175,7 @@ CONTROL_BOUNDS = {
 }
 
 # Annual discount rate for time-discounted objectives
-DISCOUNT_RATE = 0.02
+DISCOUNT_RATE = 0.04
 
 # Time constant (years) for the first-order lag applied to each control
 # variable after linear interpolation.  The lag smooths rapid changes in
@@ -779,6 +779,15 @@ def _plot_scenario_comparison(
         Prefix for the figure suptitle.
     """
     n_cols = 2
+    n_years = len(years)
+
+    def _trim(arr):
+        """Trim the tail of arr to n_years entries (aligns end-of-horizon)."""
+        import numpy as _np
+        a = _np.asarray(arr)
+        if a.ndim >= 1 and a.shape[0] != n_years:
+            return a[-n_years:]
+        return a
 
     # ------------------------------------------------------------------ #
     # Figure 1: control variables                                          #
@@ -791,7 +800,7 @@ def _plot_scenario_comparison(
     for i, var in enumerate(CONTROL_VARS):
         ax = axes_flat[i]
         for label, (result, color, ls) in results_dict.items():
-            ax.plot(years, result[var], color=color, linestyle=ls, label=label)
+            ax.plot(years, _trim(result[var]), color=color, linestyle=ls, label=label)
         ax.set_ylabel(var)
         ax.legend(fontsize=8)
     for j in range(n_ctrl, len(axes_flat)):
@@ -818,7 +827,7 @@ def _plot_scenario_comparison(
     for i, (var, label) in enumerate(out_vars):
         ax = axes2_flat[i]
         for scenario_label, (result, color, ls) in results_dict.items():
-            ax.plot(years, result[var], color=color, linestyle=ls, label=scenario_label)
+            ax.plot(years, _trim(result[var]), color=color, linestyle=ls, label=scenario_label)
         ax.set_ylabel(label)
         ax.legend(fontsize=8)
     for j in range(n_out, len(axes2_flat)):
