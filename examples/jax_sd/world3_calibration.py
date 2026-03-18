@@ -727,9 +727,9 @@ def plot_calibration_results(
     Five figures are written to *output_dir*:
 
     * ``population_sector.pdf`` – pop, le, cbr, cdr, tf, b (2 × 3 subplots)
-    * ``agriculture_sector.pdf`` – al, pal, uil, lfc (2 × 2 subplots)
+    * ``agriculture_sector.pdf`` – al (1 subplot)
     * ``pollution_sector.pdf``  – ppolx, ppgio, ppgao, ppasr (2 × 2 subplots)
-    * ``resource_sector.pdf``   – nrfr, nrur, coal energy, oil energy (2 × 2 subplots)
+    * ``resource_sector.pdf``   – nrur, coal energy, oil energy (1 × 3 subplots)
     * ``capital_sector.pdf``    – ic, sc, iopc, lf (2 × 2 subplots)
 
     The data loaders, interpolation helpers, and individual sector-plot
