@@ -32,6 +32,28 @@ Calibration targets
 * **Arable land** (1961–2020): ``al`` (hectares).
   Source: ``calibration_data/Agriculture/ali.csv``.
 
+Non-target variables
+--------------------
+* **Nonrenewable resource fraction** (``nrfr``): intentionally **excluded** from
+  the calibration objective.  Since the mid-1970s, continued exploration has
+  outpaced consumption: world oil proved reserves grew from ~9.3 × 10¹⁰ t in
+  1980 to ~2.4 × 10¹¹ t in 2020 (a factor of ~2.5×), opposite to the
+  monotonically decreasing ``nrfr`` predicted by the World3 model.  Fitting the
+  model's ``nrfr`` to this data would artificially inflate the optimizer's
+  resource-depletion parameters.  Instead, the initial nonrenewable resource
+  stock ``nri`` is **fixed** (not optimized) to a value derived from the latest
+  proved reserves data (see :func:`load_nr_initial_from_data`).
+  The resource sector is still **shown in plots** for visual comparison; only
+  the calibration *objective* excludes it.
+
+Initial nonrenewable resource stock
+------------------------------------
+``nri`` (the constant that sets ``nr(t=1900) = nri``) is fixed by
+:func:`load_nr_initial_from_data` and **removed from the optimizer**.  The
+function scales the nominal World3 value (1 × 10¹²) by the ratio of world
+proved oil reserves in the latest available year (2020) to the 1980 reference
+level, producing an updated estimate consistent with modern resource databases.
+
 Normalization
 -------------
 Each variable is normalized by its calibration-data value at :data:`NORM_YEAR`
@@ -45,7 +67,9 @@ Design variables
 All 55 World3 constants, grouped as a single 1-D GEMSEO design variable
 ``constants``.  Bounds are set to ``[0.5 × nominal, 2 × nominal]`` for most
 parameters; fraction-type constants (which must remain in ``(0, 1)``) are
-further clipped to ``[0.01, 0.99]``.
+further clipped to ``[0.01, 0.99]``.  The ``nri`` constant is **fixed** (both
+bounds equal to :func:`load_nr_initial_from_data`); the optimizer leaves it
+unchanged.
 
 Output plots
 ------------
@@ -194,10 +218,75 @@ def load_agriculture_calibration() -> pd.Series:
     al_world.index.name = "year"
     return al_world
 
+def load_nr_initial_from_data() -> float:
+    """Estimate the initial nonrenewable resource stock (``nri``) from proved reserves.
 
-# ---------------------------------------------------------------------------
-# Calibration-error function (pure JAX – suitable for AutoJAXDiscipline)
-# ---------------------------------------------------------------------------
+    The nominal World3 value ``nri = 1 × 10¹²`` resource units was calibrated
+    for year 1900 (Meadows et al., 1972/1974) and represents an estimate of all
+    non-renewable resources available at that time.  Since then, continued
+    exploration has increased proved reserves substantially.  This function
+    derives an updated ``nri`` that reflects modern data.
+
+    **Method** — oil proved reserves as a proxy for all NRR:
+
+    * Oil proved reserves are the only non-renewable resource with a complete
+      time series starting in 1980 (the earliest year in the dataset).  Coal
+      reserves data is available only for 2020, so a time-series ratio cannot
+      be computed for coal.
+    * The function scales the nominal ``nri`` by the ratio of world oil proved
+      reserves in the *latest available year* (2020) to the 1980 reference
+      level (the earliest year in the dataset, close to the original World3
+      calibration period):
+
+      .. math::
+
+         \\text{nri\\_from\\_data} = \\text{nri\\_nominal}
+         \\times \\frac{\\text{oil\\_reserves}_{\\text{latest}}}{
+                        \\text{oil\\_reserves}_{1980}}
+
+    * Using 1980 as the baseline is motivated by its proximity to the original
+      World3 calibration studies and by it being the first year for which
+      global oil reserve statistics are available.
+
+    **Rationale for fixing** ``nri``:
+
+    World proved oil reserves grew from ~9.3 × 10¹⁰ t in 1980 to
+    ~2.4 × 10¹¹ t in 2020 (factor ≈ 2.5×) because exploration outpaced
+    consumption.  This trend contradicts the model's monotonically decreasing
+    ``nrfr = nr / nri``.  Letting the optimizer freely vary ``nri`` would
+    therefore drive it toward physically meaningless values that simply make
+    ``nrfr`` decrease slowly enough to fit the data.  Fixing ``nri`` to the
+    latest data-derived estimate removes this degree of freedom and keeps the
+    model's resource dynamics consistent with observed reserves.
+
+    Returns:
+        float: Updated ``nri`` value in World3 resource units.
+
+    Raises:
+        FileNotFoundError: If the oil proved reserves CSV is not found.
+        ValueError: If no ``'World'`` entity is present in the data.
+    """
+    oil_res_path = _CALIB_DIR / "Ressource" / "Oil" / "Oil proved reserves.csv"
+    oil_df = pd.read_csv(oil_res_path)
+    world_mask = oil_df["Entity"] == "World"
+    if not world_mask.any():
+        raise ValueError(
+            f"No 'World' entity found in {oil_res_path}. "
+            "Cannot compute NRI from data."
+        )
+    oil_res = oil_df[world_mask].set_index("Year")["Oil proved reserves - t"]
+    oil_res.index = oil_res.index.astype(int)
+    oil_res = oil_res.sort_index()
+
+    ref_year = int(oil_res.index.min())   # first year of data (1980)
+    ref_val = float(oil_res.iloc[0])      # proved reserves at ref_year
+    latest_val = float(oil_res.iloc[-1])  # proved reserves at latest year
+
+    nri_nominal = float(world3_constants["nri"])  # 1e12 resource units
+    scaling = latest_val / ref_val
+    return nri_nominal * scaling
+
+
 
 
 def compute_calibration_error(
@@ -215,6 +304,18 @@ def compute_calibration_error(
 
     Each variable is normalised by its calibration-data value at a reference
     year so that variables with different orders of magnitude contribute equally.
+
+    **Calibration targets**: population (``pop``), life expectancy (``le``),
+    and arable land (``al``).
+
+    **Excluded from objective**: ``nrfr`` (nonrenewable resource fraction
+    remaining).  Global proved reserves have *increased* since the 1970s due
+    to new discoveries outpacing consumption, which is the opposite of the
+    model's monotonically decreasing ``nrfr``.  Including ``nrfr`` in the
+    objective would create a misleading calibration signal.  The resource
+    sector is visualised separately for context; only the objective excludes it.
+    The initial resource stock ``nri`` is fixed externally via
+    :func:`load_nr_initial_from_data` rather than being optimised.
 
     Args:
         pop_calib_sim: Simulated total population at calibration years.
@@ -764,6 +865,24 @@ def main() -> dict:
     calibration_chain.compile_jit(pre_run=False)
 
     # -----------------------------------------------------------------------
+    # Initial nonrenewable resource stock: fixed from data, not optimised.
+    #
+    # World proved oil reserves have grown ~2.5× from 1980 to 2020 (new
+    # discoveries outpacing consumption), contradicting the model's
+    # monotonically decreasing nrfr.  Letting the optimizer freely change
+    # nri would create a misleading calibration result.  Instead nri is
+    # fixed to a value derived from the latest proved reserves data via
+    # load_nr_initial_from_data(), which scales the nominal World3 estimate
+    # by the ratio of current (2020) to 1980 oil proved reserves.
+    # -----------------------------------------------------------------------
+    nri_from_data = load_nr_initial_from_data()
+    print(
+        f"NRI fixed from data: {nri_from_data:.4e} "
+        f"(nominal={world3_constants['nri']:.4e}, "
+        f"scaling={nri_from_data / world3_constants['nri']:.4f}×)"
+    )
+
+    # -----------------------------------------------------------------------
     # Design space: all World3 constants as a single 1-D variable
     # -----------------------------------------------------------------------
     nominal_values = np_array(
@@ -776,7 +895,14 @@ def main() -> dict:
         lower_bounds[i] = lb
         upper_bounds[i] = ub
 
-    # Debug: check for invalid bounds
+    # Fix nri to the data-derived value: set lb == ub == value so the
+    # optimizer cannot move it.  This enforces nr(t=1900) = nri_from_data.
+    _nri_idx = CONSTANT_NAMES.index("nri")
+    lower_bounds[_nri_idx] = nri_from_data
+    upper_bounds[_nri_idx] = nri_from_data
+    nominal_values[_nri_idx] = nri_from_data
+
+    # Debug: check for invalid bounds (should not occur after nri fix)
     for i, name in enumerate(CONSTANT_NAMES):
         if lower_bounds[i] > upper_bounds[i]:
             print(f"WARNING: Invalid bounds for {name}: "

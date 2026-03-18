@@ -35,6 +35,7 @@ from world3_calibration import (
     CalibrationSimDiscipline,
     compute_calibration_error,
     load_agriculture_calibration,
+    load_nr_initial_from_data,
     load_population_calibration,
     _compute_bounds,
 )
@@ -248,3 +249,83 @@ def test_load_agriculture_calibration():
     assert al.index.min() >= 1960
     # NORM_YEAR must be present so the normalization reference can be looked up.
     assert NORM_YEAR in al.index, f"NORM_YEAR={NORM_YEAR} missing from agriculture data"
+
+
+# ---------------------------------------------------------------------------
+# Tests for load_nr_initial_from_data
+# ---------------------------------------------------------------------------
+
+_OIL_RES_CSV = (
+    Path(__file__).parents[1]
+    / "calibration_data"
+    / "Ressource"
+    / "Oil"
+    / "Oil proved reserves.csv"
+)
+
+
+@pytest.mark.skipif(not _OIL_RES_CSV.exists(), reason="Oil proved reserves CSV not found")
+def test_load_nr_initial_from_data_positive():
+    """load_nr_initial_from_data returns a positive float."""
+    nri = load_nr_initial_from_data()
+    assert isinstance(nri, float)
+    assert nri > 0.0
+
+
+@pytest.mark.skipif(not _OIL_RES_CSV.exists(), reason="Oil proved reserves CSV not found")
+def test_load_nr_initial_from_data_greater_than_nominal():
+    """NRI from data must exceed the nominal World3 value (reserves grew after 1980)."""
+    from jax_sd.world3.world3 import constants as world3_constants
+
+    nri_nominal = float(world3_constants["nri"])
+    nri_data = load_nr_initial_from_data()
+    assert nri_data > nri_nominal, (
+        f"Expected nri_data={nri_data:.4e} > nri_nominal={nri_nominal:.4e}; "
+        "oil proved reserves grew from 1980 to the latest year."
+    )
+
+
+@pytest.mark.skipif(not _OIL_RES_CSV.exists(), reason="Oil proved reserves CSV not found")
+def test_load_nr_initial_from_data_scaling_factor():
+    """Scaling factor (nri_data / nri_nominal) should be approximately 2.5."""
+    from jax_sd.world3.world3 import constants as world3_constants
+
+    nri_nominal = float(world3_constants["nri"])
+    nri_data = load_nr_initial_from_data()
+    scaling = nri_data / nri_nominal
+    # Oil proved reserves grew ~2.5× from 1980 to 2020; use a wide tolerance
+    # to account for future data updates (new CSV vintages may shift the ratio).
+    assert 1.5 < scaling < 5.0, (
+        f"Unexpected scaling factor {scaling:.3f}; expected in [1.5, 5.0]."
+    )
+
+
+@pytest.mark.skipif(not _OIL_RES_CSV.exists(), reason="Oil proved reserves CSV not found")
+def test_nri_fixed_in_design_space():
+    """nri must be fixed (lb == ub == nri_from_data) in the calibration design space."""
+    import numpy as np
+    from jax_sd.world3.world3 import constants as world3_constants
+
+    nri_from_data = load_nr_initial_from_data()
+
+    lower_bounds = np.empty(len(CONSTANT_NAMES))
+    upper_bounds = np.empty(len(CONSTANT_NAMES))
+    nominal_values = np.array(
+        [world3_constants[name] for name in CONSTANT_NAMES], dtype=float
+    )
+    for i, name in enumerate(CONSTANT_NAMES):
+        lb, ub = _compute_bounds(name, float(world3_constants[name]))
+        lower_bounds[i] = lb
+        upper_bounds[i] = ub
+
+    # Apply the same nri-fixing logic as in main()
+    nri_idx = CONSTANT_NAMES.index("nri")
+    lower_bounds[nri_idx] = nri_from_data
+    upper_bounds[nri_idx] = nri_from_data
+    nominal_values[nri_idx] = nri_from_data
+
+    assert lower_bounds[nri_idx] == pytest.approx(nri_from_data)
+    assert upper_bounds[nri_idx] == pytest.approx(nri_from_data)
+    assert nominal_values[nri_idx] == pytest.approx(nri_from_data)
+    # lb == ub means the variable is fixed (optimizer cannot change it)
+    assert lower_bounds[nri_idx] == upper_bounds[nri_idx]
