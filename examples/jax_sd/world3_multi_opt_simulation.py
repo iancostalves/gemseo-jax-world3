@@ -503,6 +503,9 @@ class MultiSimulationDiscipline(JAXDiscipline):
         output_names = list(self.__model.outputs.keys())
         output_names.extend(self.__model.states)
         output_names.extend(["time", "objective", "obj_hwi", "obj_ef"])
+        # Control variables are exogenous (not in model outputs) but we
+        # re-inject their time-series in simulation() so they are accessible.
+        output_names.extend(CONTROL_VARS)
 
         default_inputs = {
             f"{var}_control_points": np_ones(time_control_points.shape) * CONTROL_DEFAULTS[var]
@@ -568,6 +571,12 @@ class MultiSimulationDiscipline(JAXDiscipline):
         obj_ef = jnp_sum(self.__discount_weights * results["ef"])
         results["obj_hwi"] = obj_hwi
         results["obj_ef"] = obj_ef
+
+        # Re-inject the exogenous control-variable trajectories so that
+        # downstream code (e.g. allocation stackplots) can access fioaa,
+        # fioac, and fioas even though they were removed from model outputs.
+        for i, var in enumerate(CONTROL_VARS):
+            results[var] = exo[:, i]
 
         # Single scalar "objective" for backward-compatible single-objective use.
         if self.__objective == "hwi":
