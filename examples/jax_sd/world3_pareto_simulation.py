@@ -65,6 +65,7 @@ from gemseo import configure_logger
 from gemseo import create_design_space
 from gemseo import create_scenario
 from gemseo.algos.pareto.utils import compute_pareto_optimal_points
+from numpy import asarray as np_asarray
 from numpy import ones as np_ones
 from numpy import vstack as np_vstack
 from numpy import linspace as np_linspace
@@ -385,12 +386,124 @@ def run_pareto_scenario(
             title_prefix="All Pareto points",
         )
 
+    # Allocation stackplots for Pareto points 1, 3, 5, 7 (indices 0, 2, 4, 6).
+    _plot_allocation_stackplots(pareto_results, years, output_dir)
+
     return pareto_results
 
 
 # ---------------------------------------------------------------------------
 # Plotting
 # ---------------------------------------------------------------------------
+
+# Labels and colours for the four industrial-output allocation sectors.
+_ALLOC_SECTORS = [
+    ("fioaa", "Agriculture",  "#4daf4a"),  # green
+    ("fioac", "Consumption",  "#ff7f00"),  # orange
+    ("fioas", "Services",     "#984ea3"),  # purple
+    ("fioai", "Industry",     "#377eb8"),  # blue
+]
+
+
+def _plot_allocation_stackplots(
+    pareto_results,
+    years,
+    output_dir,
+    selected_indices=(0, 2, 4, 6),
+):
+    """Save two figures with stacked-area allocation plots for selected Pareto points.
+
+    For each selected Pareto point the function creates one subplot showing
+    how total industrial output is allocated among the four sectors:
+
+    - **Agriculture** : ``io × fioaa``
+    - **Consumption** : ``io × fioac``
+    - **Services**    : ``io × fioas``
+    - **Industry**    : ``io × fioai``
+
+    Two output figures are produced:
+
+    * ``pareto_allocation_absolute.pdf`` – absolute allocation in trillion
+      USD/yr (``io × fioXX / 1e12``).
+    * ``pareto_allocation_relative.pdf`` – fractional allocation
+      (``fioXX`` values which sum to 1.0 by construction).
+
+    Parameters
+    ----------
+    pareto_results : list[dict]
+        Ordered list of simulation result dicts (sorted by ``obj_hwi``).
+        Must contain keys ``io``, ``fioaa``, ``fioac``, ``fioas``, ``fioai``.
+    years : list[int]
+        Year axis (one entry per simulation timestep).
+    output_dir : str
+        Directory in which to save the figures.
+    selected_indices : tuple[int, ...]
+        Zero-based indices into *pareto_results* to include (default: Pareto
+        points 1, 3, 5, 7 → indices 0, 2, 4, 6).
+    """
+    # Keep only indices that exist in the results list.
+    valid = [i for i in selected_indices if i < len(pareto_results)]
+    if not valid:
+        return
+
+    n_panels = len(valid)
+    n_years = len(years)
+
+    def _trim(arr):
+        a = np_asarray(arr, dtype=float)
+        if a.ndim >= 1 and a.shape[0] != n_years:
+            return a[-n_years:]
+        return a
+
+    for mode in ("absolute", "relative"):
+        fig, axes = plt.subplots(
+            1, n_panels,
+            figsize=(4 * n_panels, 4),
+            sharey=True,
+            squeeze=False,
+        )
+        axes_row = axes[0]
+
+        for col, idx in enumerate(valid):
+            ax = axes_row[col]
+            r = pareto_results[idx]
+
+            io_arr = _trim(r["io"])
+            fracs = [_trim(r[key]) for key, _, _ in _ALLOC_SECTORS]
+            labels = [lbl for _, lbl, _ in _ALLOC_SECTORS]
+            colors = [col_hex for _, _, col_hex in _ALLOC_SECTORS]
+
+            if mode == "absolute":
+                stacks = [io_arr * f / 1e12 for f in fracs]
+                ylabel = "Industrial output (10¹² USD/yr)"
+            else:
+                stacks = fracs
+                ylabel = "Fraction of industrial output"
+
+            ax.stackplot(years, stacks, labels=labels, colors=colors, alpha=0.85)
+            ax.set_title(f"Pareto {idx + 1}", fontsize=10)
+            ax.set_xlabel("Year")
+            if col == 0:
+                ax.set_ylabel(ylabel)
+            ax.set_xlim(years[0], years[-1])
+            if mode == "relative":
+                ax.set_ylim(0, 1)
+
+        # Legend on the last panel only to avoid duplication.
+        handles, lbls = axes_row[-1].get_legend_handles_labels()
+        axes_row[-1].legend(handles, lbls, loc="upper left", fontsize=8)
+
+        title = (
+            "Industrial output allocation – absolute"
+            if mode == "absolute"
+            else "Industrial output allocation – relative"
+        )
+        fig.suptitle(title, fontsize=12)
+        fig.tight_layout()
+        fname = f"pareto_allocation_{mode}.pdf"
+        fig.savefig(os.path.join(output_dir, fname))
+        plt.close(fig)
+
 
 def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
     """Plot and save the EF–HWI Pareto front.
