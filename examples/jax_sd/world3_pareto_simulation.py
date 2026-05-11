@@ -231,9 +231,11 @@ def run_pareto_scenario(
         time_control_points=time_control_points,
         objective="hwi",
     )
+    sim_disc.add_differentiated_outputs(["obj_hwi", "obj_ef"])
     sim_disc.compile_jit(pre_run=False)
 
     pareto_disc = ParetoObjectiveDiscipline()
+    pareto_disc.add_differentiated_outputs(["pareto_obj"])
     pareto_disc.compile_jit(pre_run=False)
 
     constraint_disc = AllocationConstraintDiscipline(n_pts)
@@ -475,7 +477,7 @@ def _plot_allocation_stackplots(
 
             if mode == "absolute":
                 stacks = [io_arr * f / 1e12 for f in fracs]
-                ylabel = "Industrial output (10¹² USD/yr)"
+                ylabel = r"Industrial output ($10^{12}$ USD/yr)"
             else:
                 stacks = fracs
                 ylabel = "Fraction of industrial output"
