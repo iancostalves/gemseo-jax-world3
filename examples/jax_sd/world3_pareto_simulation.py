@@ -23,13 +23,25 @@
 
 Traces the Pareto front between two competing World3 objectives:
 
-- Maximise the cumulative time-discounted Human Welfare Index (HWI)
-- Minimise the cumulative time-discounted Ecological Footprint (EF)
+- Maximise the cumulative time-discounted *total* welfare
+  (per-capita HWI × population, normalised by initial population)
+- Minimise the cumulative time-discounted Ecological Footprint (EF),
+  normalised by initial EF
 
 Both are formulated as *minimisation* objectives for the solver:
 
-- ``obj_hwi`` = −Σ discount(t)·HWI(t)   (minimising → maximises HWI)
-- ``obj_ef``  =  Σ discount(t)·EF(t)    (minimising → minimises EF)
+- ``obj_ef``  =  Σ discount(t)·EF(t) / EF(t0)              (minimising → minimises EF)
+- ``obj_hwi`` = −Σ discount(t)·HWI(t)·POP(t) / POP(t0)    (minimising → maximises total welfare)
+
+EF is already a worldwide aggregate (total arable land + urban-industrial
+land + pollution-absorption land), so it is *not* multiplied by population.
+HWI is per-capita, so multiplying by POP removes the perverse incentive
+that would otherwise reward depopulation as a way to keep per-capita HWI high.
+
+Each objective is divided by its initial-time value (POP(t0), EF(t0)) so
+that both are dimensionless, scale-invariant to initial conditions, and
+have similar magnitude (≈ Σ discount weights when the trajectory holds
+its initial value).
 
 The discount weights use an annual discount rate of 2 % (same as the
 single-objective scenarios in :mod:`world3_multi_opt_simulation`).
@@ -79,7 +91,6 @@ from matplotlib import pyplot as plt
 # Reuse everything from the single-objective multi-variable module.
 from world3_multi_opt_simulation import AllocationConstraintDiscipline
 from world3_multi_opt_simulation import CONTROL_BOUNDS
-from world3_multi_opt_simulation import CONTROL_DEFAULTS
 from world3_multi_opt_simulation import CONTROL_VARS
 from world3_multi_opt_simulation import SECTOR_KEY_OUTPUTS  # noqa: F401 (re-exported)
 from world3_multi_opt_simulation import MultiSimulationDiscipline
@@ -108,14 +119,14 @@ class ParetoObjectiveDiscipline(JAXDiscipline):
 
     def __init__(self):
         def _combine(input_data):
-            pareto_obj = stack([input_data["obj_hwi"], input_data["obj_ef"]])
+            pareto_obj = stack([input_data["obj_ef"], input_data["obj_hwi"]])
             return {"pareto_obj": pareto_obj}
 
         super().__init__(
             function=_combine,
-            input_names=["obj_hwi", "obj_ef"],
+            input_names=["obj_ef", "obj_hwi"],
             output_names=["pareto_obj"],
-            default_inputs={"obj_hwi": 0.0, "obj_ef": 0.0},
+            default_inputs={"obj_ef": 0.0, "obj_hwi": 0.0},
         )
 
 # ---------------------------------------------------------------------------
@@ -126,7 +137,7 @@ def run_pareto_scenario(
     time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
-    n_sub_optim=11,
+    n_sub_optim=10,
     sub_optim_max_iter=500,
     output_dir="./world3_pareto",
     cal_result=None,
@@ -175,7 +186,8 @@ def run_pareto_scenario(
     -------
     list[dict]
         Ordered list of simulation result dicts for each Pareto point (sorted
-        by increasing ``obj_hwi``, i.e. from best EF to best HWI).
+        by increasing ``obj_hwi``, i.e. from best HWI to best EF).
+        Note: pareto_obj column 0 = obj_ef, column 1 = obj_hwi (mNBI ordering).
     """
     configure_logger()
 
@@ -216,6 +228,27 @@ def run_pareto_scenario(
     n_pts = time_control_points.size
 
     # ------------------------------------------------------------------
+    # Reference control values at time_initial (from calibrated baseline)
+    # ------------------------------------------------------------------
+    # Ensure cal_result is available so we can read the reference fioaa /
+    # fioac / fioas values at the optimisation start year.  These are used
+    # to (a) fix the first control point so the optimiser starts from the
+    # same allocation as the reference at t0, and (b) warm-start the
+    # remaining control points from the same value.
+    if cal_result is None:
+        cal_result = run_calibrated_comparison(
+            calibrated_constants_dict=calibrated_constants_dict,
+            time_final=time_final,
+            time_step=time_step,
+        )
+    cal_time_arr = np_asarray(cal_result["time"]).reshape(-1)
+    ref_idx = int(np_argmin(np_abs(cal_time_arr - time_initial)))
+    ref_control_values = {
+        var: float(np_asarray(cal_result[var]).reshape(-1)[ref_idx])
+        for var in CONTROL_VARS
+    }
+
+    # ------------------------------------------------------------------
     # Disciplines
     # ------------------------------------------------------------------
     # The MultiSimulationDiscipline outputs both obj_hwi and obj_ef as
@@ -246,12 +279,23 @@ def run_pareto_scenario(
     design_space = create_design_space()
     for var in CONTROL_VARS:
         lb, ub = CONTROL_BOUNDS[var]
-        default_val = CONTROL_DEFAULTS[var]
+        # Reference value at time_initial from the calibrated baseline,
+        # clamped to the bounds for safety.
+        ref_val = max(lb, min(ub, ref_control_values[var]))
+        # Warm-start: initialise every control point at the reference value.
+        init_arr = ref_val * np_ones(n_pts)
+        # Bounds: fix the first control point at ref_val (the optimiser
+        # cannot deviate from the reference allocation at t0); later
+        # control points remain free within [lb, ub].
+        lb_arr = lb * np_ones(n_pts)
+        ub_arr = ub * np_ones(n_pts)
+        lb_arr[0] = ref_val
+        ub_arr[0] = ref_val
         design_space.add_variable(
             f"{var}_control_points",
-            lower_bound=lb * np_ones(n_pts),
-            upper_bound=ub * np_ones(n_pts),
-            value=default_val * np_ones(n_pts),
+            lower_bound=lb_arr,
+            upper_bound=ub_arr,
+            value=init_arr,
             size=n_pts,
         )
 
@@ -286,7 +330,7 @@ def run_pareto_scenario(
         algo_name="MNBI",
         max_iter=sub_optim_max_iter * (n_sub_optim + 2),  # total iteration budget across all sub-problems
         n_sub_optim=n_sub_optim,
-        sub_optim_algo="SLSQP",
+        sub_optim_algo="NLOPT_SLSQP",
         sub_optim_max_iter=sub_optim_max_iter,
     )
 
@@ -327,16 +371,16 @@ def run_pareto_scenario(
     print(f"Pareto-efficient points: {len(pareto_x)} / {len(all_x)} total evaluations")
 
     # Step 3: subsample to at most (n_sub_optim + 2) well-spaced points
-    # along the obj_hwi axis so that re-evaluation stays fast.
+    # along the obj_ef axis so that re-evaluation stays fast.
     max_points = n_sub_optim + 2
     if len(pareto_x) > max_points:
         # Pick well-spaced points along the first objective axis
-        hwi_vals = pareto_obj[:, 0]
-        targets = np_linspace(hwi_vals.min(), hwi_vals.max(), max_points)
+        ef_vals = pareto_obj[:, 0]
+        targets = np_linspace(ef_vals.min(), ef_vals.max(), max_points)
         selected_idx = []
         used = set()
         for t in targets:
-            idx = int(np_argmin(np_abs(hwi_vals - t)))
+            idx = int(np_argmin(np_abs(ef_vals - t)))
             if idx not in used:
                 selected_idx.append(idx)
                 used.add(idx)
@@ -351,11 +395,11 @@ def run_pareto_scenario(
             for i, var in enumerate(CONTROL_VARS)
         }
         result = sim_disc.simulation(input_pt)
-        result["obj_hwi"] = float(obj_vals[0])
-        result["obj_ef"] = float(obj_vals[1])
+        result["obj_ef"] = float(obj_vals[0])
+        result["obj_hwi"] = float(obj_vals[1])
         pareto_results.append(result)
 
-    # Sort by obj_hwi ascending (most negative = best HWI last; best EF first)
+    # Sort by obj_hwi ascending (most negative = best HWI first; best EF last)
     pareto_results.sort(key=lambda r: float(r["obj_hwi"]))
 
     # ------------------------------------------------------------------
@@ -374,12 +418,14 @@ def run_pareto_scenario(
     if pareto_results:
         n_pareto = len(pareto_results)
         cmap = plt.cm.cool
+        # Keep Pareto points 1, 4, 7, 10, 13 … (1-based, step of 3)
+        even_indices = [i for i in range(n_pareto) if i % 3 == 0]
         results_dict = {}
         if cal_result is not None:
             results_dict["Calibrated"] = (cal_result, "black", "--")
-        for i, pareto_result in enumerate(pareto_results):
+        for i in even_indices:
             color = cmap(i / max(n_pareto - 1, 1))
-            results_dict[f"Pareto {i + 1}"] = (pareto_result, color, "-")
+            results_dict[f"Pareto {i + 1}"] = (pareto_results[i], color, "-")
         _plot_scenario_comparison(
             results_dict,
             years,
@@ -387,9 +433,16 @@ def run_pareto_scenario(
             filename_prefix="pareto_all_points",
             title_prefix="All Pareto points",
         )
+        # Overwrite the controls figure using 1 column × 3 rows layout
+        _plot_pareto_controls(results_dict, years, output_dir)
 
-    # Allocation stackplots for Pareto points 1, 3, 5, 7 (indices 0, 2, 4, 6).
-    _plot_allocation_stackplots(pareto_results, years, output_dir)
+    # Allocation stackplots for Pareto points 1, 4, 7, 10, 13 …
+    # (1-based, step of 3 → zero-based indices 0, 3, 6, 9, 12, …).
+    even_alloc_indices = tuple(
+        i for i in range(len(pareto_results)) if i % 3 == 0
+    )
+    _plot_allocation_stackplots(pareto_results, years, output_dir,
+                                selected_indices=even_alloc_indices)
 
     return pareto_results
 
@@ -411,24 +464,18 @@ def _plot_allocation_stackplots(
     pareto_results,
     years,
     output_dir,
-    selected_indices=(0, 2, 4, 6),
+    selected_indices=None,
 ):
-    """Save two figures with stacked-area allocation plots for selected Pareto points.
+    """Save a single combined figure with stacked-area allocation plots.
 
-    For each selected Pareto point the function creates one subplot showing
-    how total industrial output is allocated among the four sectors:
+    The figure has **2 columns** (left = relative, right = absolute) and
+    one row per selected Pareto point, producing a grid of
+    ``len(selected_indices) × 2`` subplots.
 
-    - **Agriculture** : ``io × fioaa``
-    - **Consumption** : ``io × fioac``
-    - **Services**    : ``io × fioas``
-    - **Industry**    : ``io × fioai``
-
-    Two output figures are produced:
-
-    * ``pareto_allocation_absolute.pdf`` – absolute allocation in trillion
-      USD/yr (``io × fioXX / 1e12``).
-    * ``pareto_allocation_relative.pdf`` – fractional allocation
-      (``fioXX`` values which sum to 1.0 by construction).
+    - **Left column (relative)**: fractional allocation (``fioXX`` values
+      that sum to 1.0 by construction).
+    - **Right column (absolute)**: absolute allocation in trillion USD/yr
+      (``io × fioXX / 1e12``).
 
     Parameters
     ----------
@@ -438,73 +485,115 @@ def _plot_allocation_stackplots(
     years : list[int]
         Year axis (one entry per simulation timestep).
     output_dir : str
-        Directory in which to save the figures.
-    selected_indices : tuple[int, ...]
-        Zero-based indices into *pareto_results* to include (default: Pareto
-        points 1, 3, 5, 7 → indices 0, 2, 4, 6).
+        Directory in which to save the figure.
+    selected_indices : tuple[int, ...] or None
+        Zero-based indices into *pareto_results* to include.
+        Defaults to Pareto points 1, 4, 7, 10, 13 … (1-based, step of 3
+        → zero-based indices 0, 3, 6, 9, 12, …).
     """
+    if selected_indices is None:
+        selected_indices = tuple(
+            i for i in range(len(pareto_results)) if i % 3 == 0
+        )
+
     # Keep only indices that exist in the results list.
     valid = [i for i in selected_indices if i < len(pareto_results)]
     if not valid:
         return
 
-    n_panels = len(valid)
+    n_rows = len(valid)
     n_years = len(years)
 
     def _trim(arr):
-        a = np_asarray(arr, dtype=float)
+        a = np_asarray(arr, dtype=float).reshape(-1)
+        if a.shape[0] != n_years:
+            return a[-n_years:]
+        return a
+
+    fig, axes = plt.subplots(
+        n_rows, 2,
+        figsize=(10, 3.5 * n_rows),
+        squeeze=False,
+    )
+
+    legend_added = False
+    for row, idx in enumerate(valid):
+        r = pareto_results[idx]
+        io_arr = _trim(r["io"])
+        fracs  = [_trim(r[key]) for key, _, _ in _ALLOC_SECTORS]
+        labels = [lbl for _, lbl, _ in _ALLOC_SECTORS]
+        colors = [col_hex for _, _, col_hex in _ALLOC_SECTORS]
+
+        # Left column: relative
+        ax_rel = axes[row][0]
+        ax_rel.stackplot(years, fracs, labels=labels, colors=colors, alpha=0.85)
+        ax_rel.set_ylabel(f"Pareto {idx + 1}\nFraction")
+        ax_rel.set_xlim(years[0], years[-1])
+        ax_rel.set_ylim(0, 1)
+        if row == 0:
+            ax_rel.set_title("Relative (fraction of IO)", fontsize=10)
+
+        # Right column: absolute
+        ax_abs = axes[row][1]
+        stacks_abs = [io_arr * f / 1e12 for f in fracs]
+        ax_abs.stackplot(years, stacks_abs, labels=labels, colors=colors, alpha=0.85)
+        ax_abs.set_ylabel(r"IO ($10^{12}$ USD/yr)")
+        ax_abs.set_xlim(years[0], years[-1])
+        if row == 0:
+            ax_abs.set_title(r"Absolute ($10^{12}$ USD/yr)", fontsize=10)
+
+        if row == n_rows - 1:
+            ax_rel.set_xlabel("Year")
+            ax_abs.set_xlabel("Year")
+
+        # Add legend once (on top-right panel)
+        if not legend_added:
+            handles, lbls = ax_rel.get_legend_handles_labels()
+            ax_abs.legend(handles, lbls, loc="upper left", fontsize=8)
+            legend_added = True
+
+    # fig.suptitle("Industrial output allocation: relative (left) vs absolute (right)", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(os.path.join(output_dir, "pareto_allocation_combined.pdf"))
+    plt.close(fig)
+
+
+def _plot_pareto_controls(results_dict, years, output_dir):
+    """Overwrite the controls figure with a 1-column × 3-rows layout.
+
+    Parameters
+    ----------
+    results_dict : dict[str, tuple[dict, color, linestyle]]
+        Same structure as passed to :func:`_plot_scenario_comparison`.
+    years : list[int]
+        Year axis.
+    output_dir : str
+        Directory in which to save the figure.
+    """
+    import numpy as _np
+
+    n_years = len(years)
+
+    def _trim(arr):
+        a = _np.asarray(arr)
         if a.ndim >= 1 and a.shape[0] != n_years:
             return a[-n_years:]
         return a
 
-    for mode in ("absolute", "relative"):
-        fig, axes = plt.subplots(
-            1, n_panels,
-            figsize=(4 * n_panels, 4),
-            sharey=True,
-            squeeze=False,
-        )
-        axes_row = axes[0]
-
-        for col, idx in enumerate(valid):
-            ax = axes_row[col]
-            r = pareto_results[idx]
-
-            io_arr = _trim(r["io"])
-            fracs = [_trim(r[key]) for key, _, _ in _ALLOC_SECTORS]
-            labels = [lbl for _, lbl, _ in _ALLOC_SECTORS]
-            colors = [col_hex for _, _, col_hex in _ALLOC_SECTORS]
-
-            if mode == "absolute":
-                stacks = [io_arr * f / 1e12 for f in fracs]
-                ylabel = r"Industrial output ($10^{12}$ USD/yr)"
-            else:
-                stacks = fracs
-                ylabel = "Fraction of industrial output"
-
-            ax.stackplot(years, stacks, labels=labels, colors=colors, alpha=0.85)
-            ax.set_title(f"Pareto {idx + 1}", fontsize=10)
+    fig, axes = plt.subplots(len(CONTROL_VARS), 1, figsize=(7, 3 * len(CONTROL_VARS)), squeeze=False)
+    for i, var in enumerate(CONTROL_VARS):
+        ax = axes[i][0]
+        for label, (result, color, ls) in results_dict.items():
+            ax.plot(years, _trim(result[var]), color=color, linestyle=ls, label=label)
+        ax.set_ylabel(var)
+        ax.legend(fontsize=8)
+        if i == len(CONTROL_VARS) - 1:
             ax.set_xlabel("Year")
-            if col == 0:
-                ax.set_ylabel(ylabel)
-            ax.set_xlim(years[0], years[-1])
-            if mode == "relative":
-                ax.set_ylim(0, 1)
 
-        # Legend on the last panel only to avoid duplication.
-        handles, lbls = axes_row[-1].get_legend_handles_labels()
-        axes_row[-1].legend(handles, lbls, loc="upper left", fontsize=8)
-
-        title = (
-            "Industrial output allocation – absolute"
-            if mode == "absolute"
-            else "Industrial output allocation – relative"
-        )
-        fig.suptitle(title, fontsize=12)
-        fig.tight_layout()
-        fname = f"pareto_allocation_{mode}.pdf"
-        fig.savefig(os.path.join(output_dir, fname))
-        plt.close(fig)
+    fig.suptitle("All Pareto points: control variables")
+    fig.tight_layout()
+    fig.savefig(os.path.join(output_dir, "pareto_all_points_controls.pdf"))
+    plt.close(fig)
 
 
 def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
@@ -518,7 +607,7 @@ def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
     output_dir : str
         Directory in which to save the figure.
     all_pareto_obj : ndarray or None
-        Full array of shape ``(N, 2)`` with ``[obj_hwi, obj_ef]`` for every
+        Full array of shape ``(N, 2)`` with ``[obj_ef, obj_hwi]`` for every
         Pareto-efficient point found in the database.  When provided, these
         are shown as a light scatter behind the highlighted subsampled points.
     """
@@ -529,8 +618,8 @@ def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
 
     # Layer 1: all Pareto-efficient points (light scatter)
     if all_pareto_obj is not None and len(all_pareto_obj) > 0:
-        all_hwi = -all_pareto_obj[:, 0]  # flip sign for intuitive axis
-        all_ef = all_pareto_obj[:, 1]
+        all_ef = all_pareto_obj[:, 0]
+        all_hwi = -all_pareto_obj[:, 1]  # flip sign for intuitive axis
         # Sort for a clean connected line
         sort_idx = all_hwi.argsort()
         ax.plot(
@@ -577,7 +666,7 @@ def main(
     time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
-    n_sub_optim=5,
+    n_sub_optim=11,
     sub_optim_max_iter=500,
     calibrated_constants_dict=None,
 ):

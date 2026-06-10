@@ -565,10 +565,19 @@ class MultiSimulationDiscipline(JAXDiscipline):
         )
 
         # Both scalar objectives (always computed for multi-objective support).
-        # obj_hwi: negative discounted HWI sum — minimising this maximises HWI.
-        # obj_ef:  positive discounted EF sum  — minimising this minimises EF.
-        obj_hwi = -jnp_sum(self.__discount_weights * results["hwi"])
-        obj_ef = jnp_sum(self.__discount_weights * results["ef"])
+        # obj_hwi: negative discounted (HWI × population) sum — minimising this
+        #          maximises *total* welfare (per-capita HWI × number of people),
+        #          removing the perverse incentive to depopulate to keep
+        #          per-capita HWI high.
+        # obj_ef:  positive discounted EF sum — minimising this minimises EF.
+        #          (EF is already a worldwide aggregate; do NOT multiply by pop.)
+        # Both objectives are normalised by their initial-time value
+        # (POP(t0) and EF(t0)) so they are dimensionless, scale-invariant to
+        # initial conditions, and have comparable numerical magnitude.
+        pop_t0 = results["pop"][0]
+        ef_t0 = results["ef"][0]
+        obj_hwi = -jnp_sum(self.__discount_weights * results["hwi"] * results["pop"]) / pop_t0
+        obj_ef = jnp_sum(self.__discount_weights * results["ef"]) / ef_t0
         results["obj_hwi"] = obj_hwi
         results["obj_ef"] = obj_ef
 
@@ -762,9 +771,16 @@ def run_calibrated_comparison(
     result["ef"] = ef_arr
 
     # Discounted objectives (for Pareto front display and multi-obj comparison).
+    # obj_hwi uses HWI × population so the calibrated baseline is comparable
+    # to the optimiser's total-welfare objective (see MultiSimulationDiscipline).
+    # Both objectives are normalised by their initial-time value so they are
+    # dimensionless and on a comparable magnitude scale.
     discount_weights = power(1.0 / (1.0 + DISCOUNT_RATE), time_arr - 1900.0)
-    obj_hwi = -jnp_sum(discount_weights * hwi_arr)
-    obj_ef = jnp_sum(discount_weights * ef_arr)
+    pop_arr = array(result["pop"])
+    pop_t0 = pop_arr[0]
+    ef_t0 = ef_arr[0]
+    obj_hwi = -jnp_sum(discount_weights * hwi_arr * pop_arr) / pop_t0
+    obj_ef = jnp_sum(discount_weights * ef_arr) / ef_t0
     result["obj_hwi"] = obj_hwi
     result["obj_ef"] = obj_ef
     result["objective"] = obj_hwi
