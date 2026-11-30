@@ -83,6 +83,7 @@ from numpy import vstack as np_vstack
 from numpy import linspace as np_linspace
 from numpy import argmin as np_argmin
 from numpy import abs as np_abs
+from numpy import interp as np_interp
 
 from jax.numpy import stack
 
@@ -92,6 +93,8 @@ from matplotlib import pyplot as plt
 from world3_multi_opt_simulation import AllocationConstraintDiscipline
 from world3_multi_opt_simulation import CONTROL_BOUNDS
 from world3_multi_opt_simulation import CONTROL_VARS
+from world3_multi_opt_simulation import POLICY_FTOL_REL
+from world3_multi_opt_simulation import POLICY_XTOL_REL
 from world3_multi_opt_simulation import SECTOR_KEY_OUTPUTS  # noqa: F401 (re-exported)
 from world3_multi_opt_simulation import MultiSimulationDiscipline
 from world3_multi_opt_simulation import WorldOptMulti
@@ -132,6 +135,12 @@ class ParetoObjectiveDiscipline(JAXDiscipline):
 # ---------------------------------------------------------------------------
 # Pareto scenario runner
 # ---------------------------------------------------------------------------
+
+#: Which Pareto points (1-based) to highlight in the multi-panel output,
+#: control, and allocation detail figures.  With 18 points (16 interior + 2
+#: anchors) these are evenly spread from the welfare end toward the footprint end.
+PLOT_POINTS_1BASED = (2, 7, 12, 17)
+
 
 def run_pareto_scenario(
     time_initial=2000.0,
@@ -326,12 +335,21 @@ def run_pareto_scenario(
     # n_sub_optim      : number of interior Pareto points (anchor problems add 2)
     # sub_optim_algo   : SLSQP handles bound + nonlinear constraints natively
     # sub_optim_max_iter: iteration budget per NBI sub-problem
+    _tol = {"ftol_rel": POLICY_FTOL_REL, "xtol_rel": POLICY_XTOL_REL}
+
+    # Single-start NLOPT_SLSQP on every NBI sub-problem (anchors + interior),
+    # warm-started from the calibrated BAU allocation.  MultiStart is *not* used
+    # for the multi-objective front: GEMSEO's mNBI does not accept a MultiStart
+    # sub-optimiser because the internal NBI scalar parameter is unbounded and
+    # therefore cannot be LHS-sampled.
+    print("Pareto front: single-start NLOPT_SLSQP from BAU on every NBI sub-problem.")
     scenario.execute(
         algo_name="MNBI",
-        max_iter=sub_optim_max_iter * (n_sub_optim + 2),  # total iteration budget across all sub-problems
+        max_iter=sub_optim_max_iter * (n_sub_optim + 2),
         n_sub_optim=n_sub_optim,
         sub_optim_algo="NLOPT_SLSQP",
         sub_optim_max_iter=sub_optim_max_iter,
+        sub_optim_algo_settings=dict(_tol),
     )
 
     # ------------------------------------------------------------------
@@ -410,16 +428,36 @@ def run_pareto_scenario(
     with open(os.path.join(output_dir, "pareto_data.pickle"), "wb") as f:
         pickle.dump(pareto_results, f)
 
-    # Pareto front scatter plot — show ALL Pareto-efficient points
-    _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=all_pareto_obj)
+    # Pareto front scatter plot — show ALL Pareto-efficient points + BAU point.
+    # The BAU point is the calibrated baseline's (endogenous) allocation policy
+    # evaluated through the SAME objective discipline as the front, so it is in
+    # identical units and the optimized front visibly dominates it.
+    bau_point = None
+    try:
+        cal_t = np_asarray(cal_result["time"]).reshape(-1)
+        bau_input = {
+            f"{var}_control_points": np_interp(
+                np_asarray(time_control_points, dtype=float), cal_t,
+                np_asarray(cal_result[var]).reshape(-1))
+            for var in CONTROL_VARS
+        }
+        bau_res = sim_disc.simulation(bau_input)
+        _oh = float(np_asarray(bau_res["obj_hwi"]).reshape(-1)[0])
+        _oe = float(np_asarray(bau_res["obj_ef"]).reshape(-1)[0])
+        bau_point = (-_oh, _oe)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  (could not compute BAU baseline point: {exc})")
+
+    _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=all_pareto_obj,
+                       bau_point=bau_point)
 
     # Combined plot with all Pareto points on the same figures,
     # coloured with the 'cool' colormap (cyan → magenta).
     if pareto_results:
         n_pareto = len(pareto_results)
         cmap = plt.cm.cool
-        # Keep Pareto points 1, 4, 7, 10, 13 … (1-based, step of 3)
-        even_indices = [i for i in range(n_pareto) if i % 3 == 0]
+        # Show the highlighted points 2, 7, 12, 17 (1-based) in the detail figures.
+        even_indices = [p - 1 for p in PLOT_POINTS_1BASED if p - 1 < n_pareto]
         results_dict = {}
         if cal_result is not None:
             results_dict["Calibrated"] = (cal_result, "black", "--")
@@ -436,10 +474,9 @@ def run_pareto_scenario(
         # Overwrite the controls figure using 1 column × 3 rows layout
         _plot_pareto_controls(results_dict, years, output_dir)
 
-    # Allocation stackplots for Pareto points 1, 4, 7, 10, 13 …
-    # (1-based, step of 3 → zero-based indices 0, 3, 6, 9, 12, …).
+    # Allocation stackplots for the same highlighted points (2, 7, 12, 17; 1-based).
     even_alloc_indices = tuple(
-        i for i in range(len(pareto_results)) if i % 3 == 0
+        p - 1 for p in PLOT_POINTS_1BASED if p - 1 < len(pareto_results)
     )
     _plot_allocation_stackplots(pareto_results, years, output_dir,
                                 selected_indices=even_alloc_indices)
@@ -502,13 +539,15 @@ def _plot_allocation_stackplots(
         return
 
     n_rows = len(valid)
-    n_years = len(years)
 
-    def _trim(arr):
-        a = np_asarray(arr, dtype=float).reshape(-1)
-        if a.shape[0] != n_years:
-            return a[-n_years:]
-        return a
+    def _series(r, key):
+        """Resample ``r[key]`` onto the integer ``years`` grid using the
+        result's own ``time`` vector, aligning by calendar year regardless of
+        time step or array length."""
+        tt = np_asarray(r["time"], dtype=float).reshape(-1)
+        yy = np_asarray(r[key], dtype=float).reshape(-1)
+        n = min(tt.shape[0], yy.shape[0])
+        return np_interp(years, tt[:n], yy[:n])
 
     fig, axes = plt.subplots(
         n_rows, 2,
@@ -519,8 +558,8 @@ def _plot_allocation_stackplots(
     legend_added = False
     for row, idx in enumerate(valid):
         r = pareto_results[idx]
-        io_arr = _trim(r["io"])
-        fracs  = [_trim(r[key]) for key, _, _ in _ALLOC_SECTORS]
+        io_arr = _series(r, "io")
+        fracs  = [_series(r, key) for key, _, _ in _ALLOC_SECTORS]
         labels = [lbl for _, lbl, _ in _ALLOC_SECTORS]
         colors = [col_hex for _, _, col_hex in _ALLOC_SECTORS]
 
@@ -570,21 +609,21 @@ def _plot_pareto_controls(results_dict, years, output_dir):
     output_dir : str
         Directory in which to save the figure.
     """
-    import numpy as _np
-
-    n_years = len(years)
-
-    def _trim(arr):
-        a = _np.asarray(arr)
-        if a.ndim >= 1 and a.shape[0] != n_years:
-            return a[-n_years:]
-        return a
+    def _series(result, var):
+        """Resample ``result[var]`` onto the integer ``years`` grid using the
+        result's own ``time`` vector, aligning by calendar year regardless of
+        time step or array length."""
+        tt = np_asarray(result["time"]).reshape(-1)
+        yy = np_asarray(result[var]).reshape(-1)
+        n = min(tt.shape[0], yy.shape[0])
+        return np_interp(years, tt[:n], yy[:n])
 
     fig, axes = plt.subplots(len(CONTROL_VARS), 1, figsize=(7, 3 * len(CONTROL_VARS)), squeeze=False)
     for i, var in enumerate(CONTROL_VARS):
         ax = axes[i][0]
         for label, (result, color, ls) in results_dict.items():
-            ax.plot(years, _trim(result[var]), color=color, linestyle=ls, label=label)
+            ax.plot(years, _series(result, var), color=color, linestyle=ls, label=label)
+        ax.set_xlim(years[0], years[-1])
         ax.set_ylabel(var)
         ax.legend(fontsize=8)
         if i == len(CONTROL_VARS) - 1:
@@ -596,7 +635,7 @@ def _plot_pareto_controls(results_dict, years, output_dir):
     plt.close(fig)
 
 
-def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
+def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None, bau_point=None):
     """Plot and save the EF–HWI Pareto front.
 
     Parameters
@@ -615,6 +654,14 @@ def _plot_pareto_front(pareto_results, output_dir, all_pareto_obj=None):
         return
 
     fig, ax = plt.subplots(figsize=(8, 6))
+
+    # Layer 0: BAU baseline (calibrated, data-based nri) in objective space.
+    if bau_point is not None:
+        ax.scatter([bau_point[0]], [bau_point[1]], marker="*", s=200,
+                   color="black", zorder=5,
+                   label="BAU (calibrated, data-based $n_{ri}$)")
+        ax.annotate("  BAU", (bau_point[0], bau_point[1]), fontsize=9,
+                    color="black", va="center", zorder=6)
 
     # Layer 1: all Pareto-efficient points (light scatter)
     if all_pareto_obj is not None and len(all_pareto_obj) > 0:
@@ -666,7 +713,7 @@ def main(
     time_initial=2000.0,
     time_final=2100.0,
     time_step=1.0,
-    n_sub_optim=11,
+    n_sub_optim=16,
     sub_optim_max_iter=500,
     calibrated_constants_dict=None,
 ):

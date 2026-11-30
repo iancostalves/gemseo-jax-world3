@@ -1,3 +1,5 @@
 *.dot
 **/__pycache__
 calibration_comparison/
+.idea/
+*.pickle

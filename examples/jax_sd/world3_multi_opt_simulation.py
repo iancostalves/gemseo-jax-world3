@@ -58,12 +58,17 @@ from gemseo import create_scenario
 from numpy import array as np_array
 from numpy import ones as np_ones
 from numpy import linspace
+from numpy import asarray as np_asarray
+from numpy import argmin as np_argmin
+from numpy import abs as np_abs
 
 # Make world3_calibration importable when this module is imported directly
 # (both scripts live in the same examples/jax_sd/ directory).
 _EXAMPLES_DIR = str(Path(__file__).parent)
 if _EXAMPLES_DIR not in sys.path:
     sys.path.insert(0, _EXAMPLES_DIR)
+
+import _optim_utils as _ou  # noqa: E402
 
 from jax import jit
 from jax import vmap
@@ -168,7 +173,13 @@ CONTROL_BOUNDS = {
 }
 
 # Annual discount rate for time-discounted objectives
-DISCOUNT_RATE = 0.04
+DISCOUNT_RATE = 0.02
+
+# Convergence tolerances shared by every policy-optimisation run (HWI optimum,
+# EF optimum, and the mNBI Pareto sub-problems), so their iteration counts are
+# directly comparable.  These may differ from the calibration tolerances.
+POLICY_FTOL_REL = 1e-6
+POLICY_XTOL_REL = 1e-6
 
 # Time constant (years) for the first-order lag applied to each control
 # variable after linear interpolation.  The lag smooths rapid changes in
@@ -576,6 +587,12 @@ class MultiSimulationDiscipline(JAXDiscipline):
         # initial conditions, and have comparable numerical magnitude.
         pop_t0 = results["pop"][0]
         ef_t0 = results["ef"][0]
+        # NOTE (reproducibility): ``results["hwi"]``, ``["pop"]`` and ``["ef"]`` have
+        # shape (n, 1) while ``discount_weights`` has shape (n,), so the products
+        # below broadcast to (n, n) and the sum equals sum(weights) * sum(series):
+        # the 2 % discount rate rescales the objective (by ~44.1) but does not
+        # weight the years.  The published ISDC 2026 results (Table 2, Figs 16-18)
+        # were produced with exactly this expression, so it is kept unchanged.
         obj_hwi = -jnp_sum(self.__discount_weights * results["hwi"] * results["pop"]) / pop_t0
         obj_ef = jnp_sum(self.__discount_weights * results["ef"]) / ef_t0
         results["obj_hwi"] = obj_hwi
@@ -860,15 +877,19 @@ def _plot_scenario_comparison(
         Prefix for the figure suptitle.
     """
     n_cols = 2
-    n_years = len(years)
 
-    def _trim(arr):
-        """Trim the tail of arr to n_years entries (aligns end-of-horizon)."""
+    def _series(result, var):
+        """Resample ``result[var]`` onto the integer ``years`` grid using the
+        result's own ``time`` vector, so trajectories of different lengths or
+        time steps (e.g. the 1900-start calibrated baseline and the 2000-start
+        policy runs) align by actual calendar year rather than by array
+        position.  This avoids the tail-alignment artefact that otherwise plots
+        late-horizon values at the start of the axis."""
         import numpy as _np
-        a = _np.asarray(arr)
-        if a.ndim >= 1 and a.shape[0] != n_years:
-            return a[-n_years:]
-        return a
+        tt = _np.asarray(result["time"]).reshape(-1)
+        yy = _np.asarray(result[var]).reshape(-1)
+        n = min(tt.shape[0], yy.shape[0])
+        return _np.interp(years, tt[:n], yy[:n])
 
     # ------------------------------------------------------------------ #
     # Figure 1: control variables                                          #
@@ -881,7 +902,7 @@ def _plot_scenario_comparison(
     for i, var in enumerate(CONTROL_VARS):
         ax = axes_flat[i]
         for label, (result, color, ls) in results_dict.items():
-            ax.plot(years, _trim(result[var]), color=color, linestyle=ls, label=label)
+            ax.plot(years, _series(result, var), color=color, linestyle=ls, label=label)
         ax.set_ylabel(var)
         ax.legend(fontsize=8)
     for j in range(n_ctrl, len(axes_flat)):
@@ -908,7 +929,7 @@ def _plot_scenario_comparison(
     for i, (var, label) in enumerate(out_vars):
         ax = axes2_flat[i]
         for scenario_label, (result, color, ls) in results_dict.items():
-            ax.plot(years, _trim(result[var]), color=color, linestyle=ls, label=scenario_label)
+            ax.plot(years, _series(result, var), color=color, linestyle=ls, label=scenario_label)
         ax.set_ylabel(label)
         ax.legend(fontsize=8)
     for j in range(n_out, len(axes2_flat)):
@@ -964,6 +985,54 @@ def plot_comparison(result_hwi, result_ef, result_cal, years, output_dir):
 # Scenario runners
 # ---------------------------------------------------------------------------
 
+class _ScalarObjectiveDiscipline(JAXDiscipline):
+    """Expose a single simulation objective (``obj_hwi`` / ``obj_ef``) as ``objective``.
+
+    The optimised objective is produced by this discipline, placed *downstream*
+    of :class:`MultiSimulationDiscipline`.  This mirrors the working mNBI Pareto
+    setup (:class:`~world3_pareto_simulation.ParetoObjectiveDiscipline`) and the
+    calibration chain: optimising a *direct* output of the simulation discipline
+    under the MDF formulation returns a zero objective gradient (SLSQP then
+    aborts at the first iteration), whereas routing it through a thin downstream
+    discipline restores correct control-point gradients.
+    """
+
+    def __init__(self, source_output):
+        """Build the pass-through.
+
+        Parameters
+        ----------
+        source_output : str
+            Name of the simulation-discipline output to expose, ``"obj_hwi"``
+            or ``"obj_ef"``.
+        """
+        def _identity(input_data):
+            return {"scalar_objective": input_data[source_output]}
+
+        super().__init__(
+            function=_identity,
+            input_names=[source_output],
+            output_names=["scalar_objective"],
+            default_inputs={source_output: 0.0},
+        )
+
+
+def _reference_control_values(cal_result, time_initial):
+    """Return ``{var: value}`` of the calibrated baseline controls at *time_initial*.
+
+    Reads ``fioaa`` / ``fioac`` / ``fioas`` from *cal_result* at the time index
+    closest to *time_initial*.  Used to pin (and warm-start) the first control
+    point so the optimised trajectories start from the calibrated reference,
+    consistently with :func:`world3_pareto_simulation.run_pareto_scenario`.
+    """
+    t = np_asarray(cal_result["time"]).reshape(-1)
+    idx = int(np_argmin(np_abs(t - time_initial)))
+    return {
+        var: float(np_asarray(cal_result[var]).reshape(-1)[idx])
+        for var in CONTROL_VARS
+    }
+
+
 def _build_scenario(
     objective_name,
     time_initial,
@@ -972,6 +1041,7 @@ def _build_scenario(
     initial_state,
     static_inputs,
     time_control_points,
+    ref_control_values=None,
 ):
     """Build a GEMSEO MDF scenario for a given objective.
 
@@ -988,12 +1058,22 @@ def _build_scenario(
     time_control_points : array
         Times at which control values are specified (one value per point per
         variable).
+    ref_control_values : dict or None
+        Reference control values ``{var: value}`` used to warm-start every
+        control point and to *pin* the first control point (its lower and upper
+        bounds are set equal to this value, fixing the initial allocation).
+        When None, :data:`CONTROL_DEFAULTS` is used instead.  Pinning the first
+        point reduces the free design variables from ``3 * n_pts`` to
+        ``3 * (n_pts - 1)`` and matches the mNBI Pareto setup.
 
     Returns
     -------
     tuple[MultiSimulationDiscipline, AllocationConstraintDiscipline, Scenario, DesignSpace]
     """
     n_pts = time_control_points.size
+
+    # Source objective output of the simulation discipline (obj_hwi / obj_ef).
+    obj_output = "obj_hwi" if objective_name == "hwi" else "obj_ef"
 
     disc = MultiSimulationDiscipline(
         time_initial=time_initial,
@@ -1004,27 +1084,49 @@ def _build_scenario(
         time_control_points=time_control_points,
         objective=objective_name,
     )
-    disc.add_differentiated_outputs(["objective"])
+    disc.add_differentiated_outputs([obj_output])
     disc.compile_jit(pre_run=False)
+
+    # Route the objective through a thin discipline placed *downstream* of the
+    # simulation discipline.  Under the MDF formulation, optimising a *direct*
+    # output of the simulation discipline yields a zero objective gradient, so
+    # SLSQP aborts at the first iteration ("positive directional derivative for
+    # linesearch").  Exposing the objective via a downstream discipline -- the
+    # same structure the mNBI Pareto (ParetoObjectiveDiscipline) and the
+    # calibration chain already use -- restores correct gradients.
+    objective_disc = _ScalarObjectiveDiscipline(obj_output)
+    objective_disc.add_differentiated_outputs(["scalar_objective"])
+    objective_disc.compile_jit(pre_run=False)
 
     constraint_disc = AllocationConstraintDiscipline(n_pts)
 
     design_space = create_design_space()
     for var in CONTROL_VARS:
         lb, ub = CONTROL_BOUNDS[var]
-        default_val = CONTROL_DEFAULTS[var]
+        if ref_control_values is not None and var in ref_control_values:
+            ref_val = max(lb, min(ub, ref_control_values[var]))
+        else:
+            ref_val = CONTROL_DEFAULTS[var]
+        # Warm-start every control point at the reference value.
+        init_arr = ref_val * np_ones(n_pts)
+        # Pin the first control point (fix the initial-decade allocation to the
+        # reference): lb[0] == ub[0] removes it from the free design variables.
+        lb_arr = lb * np_ones(n_pts)
+        ub_arr = ub * np_ones(n_pts)
+        lb_arr[0] = ref_val
+        ub_arr[0] = ref_val
         design_space.add_variable(
             f"{var}_control_points",
-            lower_bound=lb * np_ones(n_pts),
-            upper_bound=ub * np_ones(n_pts),
-            value=default_val * np_ones(n_pts),
+            lower_bound=lb_arr,
+            upper_bound=ub_arr,
+            value=init_arr,
             size=n_pts,
         )
 
     scenario = create_scenario(
-        [disc, constraint_disc],
+        [disc, objective_disc, constraint_disc],
         formulation_name="MDF",
-        objective_name="objective",
+        objective_name="scalar_objective",
         design_space=design_space,
     )
 
@@ -1045,6 +1147,7 @@ def run_scenario_hwi(
     cal_result=None,
     calibrated_constants_dict=None,
     initial_state=None,
+    multistart=False,
 ):
     """Run the HWI maximization scenario.
 
@@ -1106,23 +1209,27 @@ def run_scenario_hwi(
     # ------------------------------------------------------------------
     # Determine initial state and control-point grid
     # ------------------------------------------------------------------
+    ref_control_values = None
     if time_initial == 1900.0:
         time_control_points = _TIME_CONTROL_POINTS_1900
         init_state = initial_state_1900
     elif time_initial == 2000.0:
         time_control_points = _TIME_CONTROL_POINTS_2000
+        # Ensure a calibrated baseline is available to source the reference
+        # control values used to pin/warm-start the first control point.
+        if cal_result is None:
+            cal_result = run_calibrated_comparison(
+                calibrated_constants_dict=calibrated_constants_dict,
+                time_final=time_final,
+                time_step=time_step,
+            )
         if initial_state is not None:
             init_state = initial_state
         else:
-            if cal_result is None:
-                cal_result = run_calibrated_comparison(
-                    calibrated_constants_dict=calibrated_constants_dict,
-                    time_final=time_final,
-                    time_step=time_step,
-                )
             init_state = extract_state_at_year(
                 cal_result, 2000.0, WorldOptMulti().states, 1900.0, time_step
             )
+        ref_control_values = _reference_control_values(cal_result, time_initial)
     else:
         raise ValueError(f"No initial state available for time_initial={time_initial!r}")
 
@@ -1134,12 +1241,14 @@ def run_scenario_hwi(
         initial_state=init_state,
         static_inputs=static_inputs,
         time_control_points=time_control_points,
+        ref_control_values=ref_control_values,
     )
 
-    scenario.execute(
-        algo_name="SLSQP",
-        max_iter=max_iter,
-    )
+    _base = {"ftol_rel": POLICY_FTOL_REL, "xtol_rel": POLICY_XTOL_REL}
+    if multistart:
+        scenario.execute(**_ou.multistart_execute_kwargs("SLSQP", base_settings=_base))
+    else:
+        scenario.execute(algo_name="SLSQP", max_iter=max_iter, **_base)
 
     # Evaluate at optimal point
     input_opt = {
@@ -1178,6 +1287,7 @@ def run_scenario_ef(
     cal_result=None,
     calibrated_constants_dict=None,
     initial_state=None,
+    multistart=False,
 ):
     """Run the EF minimization scenario.
 
@@ -1229,23 +1339,27 @@ def run_scenario_ef(
     static_inputs.update({f"{name}_table": obj for name, obj in tables.items()})
 
     # Determine initial state and control-point grid
+    ref_control_values = None
     if time_initial == 1900.0:
         time_control_points = _TIME_CONTROL_POINTS_1900
         init_state = initial_state_1900
     elif time_initial == 2000.0:
         time_control_points = _TIME_CONTROL_POINTS_2000
+        # Ensure a calibrated baseline is available to source the reference
+        # control values used to pin/warm-start the first control point.
+        if cal_result is None:
+            cal_result = run_calibrated_comparison(
+                calibrated_constants_dict=calibrated_constants_dict,
+                time_final=time_final,
+                time_step=time_step,
+            )
         if initial_state is not None:
             init_state = initial_state
         else:
-            if cal_result is None:
-                cal_result = run_calibrated_comparison(
-                    calibrated_constants_dict=calibrated_constants_dict,
-                    time_final=time_final,
-                    time_step=time_step,
-                )
             init_state = extract_state_at_year(
                 cal_result, 2000.0, WorldOptMulti().states, 1900.0, time_step
             )
+        ref_control_values = _reference_control_values(cal_result, time_initial)
     else:
         raise ValueError(f"No initial state available for time_initial={time_initial!r}")
 
@@ -1257,12 +1371,14 @@ def run_scenario_ef(
         initial_state=init_state,
         static_inputs=static_inputs,
         time_control_points=time_control_points,
+        ref_control_values=ref_control_values,
     )
 
-    scenario.execute(
-        algo_name="SLSQP",
-        max_iter=max_iter,
-    )
+    _base = {"ftol_rel": POLICY_FTOL_REL, "xtol_rel": POLICY_XTOL_REL}
+    if multistart:
+        scenario.execute(**_ou.multistart_execute_kwargs("SLSQP", base_settings=_base))
+    else:
+        scenario.execute(algo_name="SLSQP", max_iter=max_iter, **_base)
 
     # Evaluate at optimal point
     input_opt = {
@@ -1301,6 +1417,7 @@ def main(
     time_final=2100.0,
     time_step=1.0,
     calibrated_constants_dict=None,
+    multistart=False,
 ):
     """Run calibrated comparison and both optimization scenarios, then save plots.
 
@@ -1359,6 +1476,7 @@ def main(
         cal_result=cal_result,
         calibrated_constants_dict=calibrated_constants_dict,
         initial_state=init_state,
+        multistart=multistart,
     )
     print("HWI scenario complete.")
 
@@ -1373,6 +1491,7 @@ def main(
         cal_result=cal_result,
         calibrated_constants_dict=calibrated_constants_dict,
         initial_state=init_state,
+        multistart=multistart,
     )
     print("EF scenario complete.")
 
@@ -1388,4 +1507,5 @@ def main(
 
 
 if __name__ == "__main__":
-    main()
+    _variant = sys.argv[1] if len(sys.argv) > 1 else "bau"
+    main(multistart=(_variant == "multistart"))

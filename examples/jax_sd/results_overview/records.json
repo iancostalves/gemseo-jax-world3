@@ -1,0 +1,86 @@
+[
+  {
+    "example": "calibration",
+    "variant": "bau",
+    "base_algo": "L-BFGS-B",
+    "n_design": 55,
+    "n_free": 54,
+    "n_evals": 602,
+    "wall_s": 58.51890149991959,
+    "f_opt": 0.8255052417602655,
+    "status": null,
+    "message": "Successive iterates of the design variables are closer than xtol_rel or xtol_abs. GEMSEO stopped the driver."
+  },
+  {
+    "example": "calibration",
+    "variant": "multistart",
+    "base_algo": "L-BFGS-B",
+    "n_design": 55,
+    "n_free": 54,
+    "n_evals": 11891,
+    "wall_s": 538.2485883000772,
+    "f_opt": 0.8027497292411959,
+    "status": null,
+    "message": null
+  },
+  {
+    "example": "hwi",
+    "variant": "bau",
+    "base_algo": "SLSQP",
+    "n_design": 33,
+    "n_free": 30,
+    "n_evals": 38,
+    "wall_s": 34.20850130007602,
+    "f_opt": -2264.6962890934533,
+    "status": null,
+    "message": "Successive iterates of the objective function are closer than ftol_rel or ftol_abs. GEMSEO stopped the driver."
+  },
+  {
+    "example": "hwi",
+    "variant": "multistart",
+    "base_algo": "SLSQP",
+    "n_design": 33,
+    "n_free": 30,
+    "n_evals": 9413,
+    "wall_s": 189.1383392000571,
+    "f_opt": -2264.7952995002483,
+    "status": null,
+    "message": null
+  },
+  {
+    "example": "ef",
+    "variant": "bau",
+    "base_algo": "SLSQP",
+    "n_design": 33,
+    "n_free": 30,
+    "n_evals": 9,
+    "wall_s": 33.039339900016785,
+    "f_opt": 3645.856317870668,
+    "status": null,
+    "message": "Successive iterates of the objective function are closer than ftol_rel or ftol_abs. GEMSEO stopped the driver."
+  },
+  {
+    "example": "ef",
+    "variant": "multistart",
+    "base_algo": "SLSQP",
+    "n_design": 33,
+    "n_free": 30,
+    "n_evals": 1723,
+    "wall_s": 68.11684120004065,
+    "f_opt": 3645.830980977549,
+    "status": null,
+    "message": null
+  },
+  {
+    "example": "pareto",
+    "variant": "bau",
+    "base_algo": "mNBI / NLOPT_SLSQP",
+    "n_design": 33,
+    "n_free": 30,
+    "n_evals": 1736,
+    "wall_s": 166.6578047000803,
+    "f_opt": 3875.6008479293073,
+    "status": null,
+    "message": null
+  }
+]

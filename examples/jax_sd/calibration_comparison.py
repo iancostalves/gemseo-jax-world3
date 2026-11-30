@@ -376,6 +376,95 @@ def load_capital_calibration() -> pd.DataFrame:
 
 
 # ============================================================
+# PER-SERIES LOADERS (year-indexed pd.Series, for the calibration registry)
+# ============================================================
+
+#: Map a World3 model variable name to its column in POP_WORLD_1960_2020.csv
+#: (``total_fertility_rate`` is renamed to ``tf`` by load_population_calibration).
+_POP_COLMAP = {
+    "le": "life_expectancy", "tf": "tf",
+    "cbr": "crude_birth_rate", "cdr": "crude_death_rate", "b": "nb_births",
+    "p1": "p1", "p2": "p2", "p3": "p3", "p4": "p4",
+    "d1": "d1", "d2": "d2", "d3": "d3", "d4": "d4",
+}
+
+
+def load_pop_series(model_var: str) -> pd.Series:
+    """Year-indexed population data series for one World3 model variable.
+
+    ``model_var='pop'`` returns total population (p1+p2+p3+p4); every other
+    name maps to the matching CSV column (cohorts p1-p4, deaths d1-d4, crude
+    birth/death rates, total fertility, births).
+    """
+    df = load_population_calibration()
+    if model_var == "pop":
+        s = df["p1"] + df["p2"] + df["p3"] + df["p4"]
+    else:
+        s = df[_POP_COLMAP[model_var]]
+    s = s.astype(float)
+    s.index = df.index.astype(int)
+    s.name = model_var
+    return s
+
+
+def load_arable_land() -> pd.Series:
+    """World arable land (ha), from ali.csv (x1000), year-indexed."""
+    s = load_agriculture_calibration()["al"].astype(float)
+    s.index = s.index.astype(int)
+    s.name = "al"
+    return s
+
+
+def load_potential_arable() -> pd.Series:
+    """World potentially-arable land (palt.csv, English headers), year-indexed.
+
+    No x1000 conversion (the '1000 ha' label is inconsistent with the already
+    large values); compared as a *trend*, so only the shape matters.
+    """
+    df = pd.read_csv(CALIB_DIR / "Agriculture" / "palt.csv")
+    s = df.groupby("Year")["Potentially_arable_lands"].sum().astype(float)
+    s.index = s.index.astype(int)
+    s.name = "pal"
+    return s
+
+
+def load_land_fertility() -> pd.Series:
+    """World land fertility (lferti.csv), country MEAN (intensive kg/ha), trend."""
+    df = pd.read_csv(CALIB_DIR / "Agriculture" / "lferti.csv")
+    s = df.groupby("Année")["lferti"].mean().astype(float)
+    s.index = s.index.astype(int)
+    s.name = "lfert"
+    return s
+
+
+def load_urban_industrial_land() -> pd.Series:
+    """World urban-industrial land (uili.csv, x1000->ha). Plot-only (2020-21)."""
+    df = pd.read_csv(CALIB_DIR / "Agriculture" / "uili.csv")
+    s = (df.groupby("Année")["Valeur"].sum() * 1000.0).astype(float)
+    s.index = s.index.astype(int)
+    s.name = "uil"
+    return s
+
+
+def load_capital_series(column: str) -> pd.Series:
+    """Year-indexed world capital data column (ici, sci, gdp, lf, iopc_proxy)."""
+    df = load_capital_calibration()
+    s = df[column].astype(float)
+    s.index = df.index.astype(int)
+    s.name = column
+    return s
+
+
+def load_pollution_ppolx(ppol70: float = 1.36e8) -> pd.Series:
+    """World persistent-pollution index ``ppolx = ppol / ppol70``, year-indexed."""
+    df = load_pollution_calibration()
+    s = df["ppol"].astype(float) / ppol70
+    s.index = df.index.astype(int)
+    s.name = "ppolx"
+    return s
+
+
+# ============================================================
 # PLOTTING HELPERS
 # ============================================================
 
@@ -604,7 +693,7 @@ def plot_agriculture_sector(
         fontweight="bold",
     )
 
-    # ---------- Arable land (al) ----------
+    # ---------- Arable land (al) — calibration target ----------
     # Conversion: calibration raw values in 1000 ha, multiplied by 1 000 → ha.
     al_model = _sim_interp(sim_results, "al", sim_time)
     cal_al = calib["al"]
@@ -618,7 +707,7 @@ def plot_agriculture_sector(
             "o", label="Calibration (ali.csv × 1 000)", color="tomato", ms=3)
     ax.set_xlabel("Year")
     ax.set_ylabel("Arable land (Gha)")
-    ax.set_title("Arable land (al)\n[Model: ha | Calib: 1000 ha × 1000 = ha]")
+    ax.set_title("Arable land (al)")
     ax.legend(fontsize=8)
     ax.set_xlim(1961, 2021)
 
