@@ -1,0 +1,8 @@
+example,variant,base_algo,n_free,n_design,n_evals,wall_s,f_opt,status
+calibration,bau,L-BFGS-B,54,55,602,58.519,0.8255052417602655,converged (xtol)
+calibration,multistart,L-BFGS-B,54,55,11891,538.249,0.8027497292411959,converged
+hwi,bau,SLSQP,30,33,38,34.209,-2264.6962890934533,converged (ftol)
+hwi,multistart,SLSQP,30,33,9413,189.138,-2264.7952995002483,converged
+ef,bau,SLSQP,30,33,9,33.039,3645.856317870668,converged (ftol)
+ef,multistart,SLSQP,30,33,1723,68.117,3645.830980977549,converged
+pareto,bau,mNBI / NLOPT_SLSQP,30,33,1736,166.658,3875.6008479293073,converged

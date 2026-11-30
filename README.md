@@ -55,3 +55,45 @@ The list of dependencies with their licenses is given in the CREDITS.md file.
 - Ian Costa-Alves
 - François Gallard
 - Matthias De Lozzo
+
+# Reproducing the ISDC 2026 results
+
+Paper: *Numerical Optimization in System Dynamics Models: Calibration and
+Optimal-Policy Search in World3* (Costa-Alves, Gourdain, Gallard).
+
+All scripts are in `examples/jax_sd/` and are run from that folder with
+`src/` on `PYTHONPATH` (GEMSEO, `gemseo-jax` and JAX installed):
+
+```
+python world3_calibration.py bau          # Fig. 11-15, calibration from the BAU constants
+python world3_calibration.py multistart   # 15-start optimized-LHS calibration
+python world3_pareto_simulation.py        # Fig. 16-18, mNBI Pareto front
+python results_overview.py                # Table 2 (each run in its own process)
+```
+
+`results_overview.py` writes `results_overview/comparison.md`.  Iteration
+counts and objectives (not wall times) reproduce Table 2 of the paper:
+
+| Task | Variant | Iters | Objective |
+|---|---|---|---|
+| Calibration (L-BFGS-B, 54 free / 55 variables) | BAU start | 602 | 0.826 |
+| Calibration | 15-start | 11891 | 0.803 |
+| Max HWI (SLSQP, 30 variables) | BAU start / 15-start | 38 / 9413 | 2265 |
+| Min EF (SLSQP) | BAU start / 15-start | 9 / 1723 | 3646 |
+| Pareto (mNBI, `n_sub_optim=16`, 192 points on the front, 18 shown) | BAU start | 1736 | - |
+
+Things worth knowing when reading the code against the paper:
+
+* **Table functions are linear** (`jax.numpy.interp`); the cubic-spline path of
+  earlier versions returns NaN gradients in the calibration.  The paper's
+  statement that smooth splines/saturations are used does not describe the code
+  that produced the results.
+* **The discount rate does not weight the years.** In `MultiSimulationDiscipline`
+  the (n,) discount weights multiply (n, 1) series and broadcast to (n, n), so
+  the objectives are `sum(weights) * sum(series)`, i.e. the undiscounted
+  problem scaled by about 44.1.  The published numbers rely on this and the
+  expression is kept unchanged (see the comment in `world3_multi_opt_simulation.py`).
+* The policy runs start from the nominal World3 constants and year-2000 state;
+  the calibrated constants are not chained into them.
+* mNBI with `n_sub_optim=16` solves 16 sub-problems; the 18 highlighted points
+  are selected from the non-dominated points of the database.

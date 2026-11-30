@@ -146,27 +146,15 @@ def load_agriculture_calibration() -> dict[str, pd.Series]:
     | CSV file      | Variable (model name)                        | Raw unit         | Converted unit      |
     +===============+==============================================+==================+=====================+
     | ali.csv       | ``al`` (arable land)                         | 1000 ha/zone     | ha (× 1 000)        |
-    | palt.csv      | ``pal`` (potentially arable land)            | ha/area [#1]_    | ha (no conversion)  |
-    | uili.csv      | ``uil`` (urban-industrial land)              | 1000 ha/zone     | ha (× 1 000)        |
-    | lfh_61_21.csv | ``lfc`` (land fraction cultivated, proxy)    | fraction/area    | fraction (mean)     |
     +---------------+----------------------------------------------+------------------+---------------------+
 
-    .. [#1] The ``palt.csv`` file labels its unit as "1000 ha" but the values
-       are in ha (verified by cross-checking with known country areas).  The
-       World3 ``pal`` (undeveloped potentially arable land, initially 2.3 Gha)
-       is a sub-set of the broader FAO potentially cultivable land (~4.4 Gha
-       in the calibration file), so the two series are not directly
-       comparable in magnitude but show compatible trends.
-
-    The ``lfh_61_21.csv`` series represents the fraction of arable land
-    actually harvested (land fraction harvested), which is a proxy for the
-    World3 ``lfc = al / palt`` (land fraction cultivated).  The two
-    quantities have different denominators and should be compared for
-    trend direction rather than absolute values.
+    Variables ``pal`` (potentially arable land), ``uil`` (urban-industrial
+    land), and ``lfc`` (land fraction cultivated) are intentionally excluded:
+    the available data sources do not exactly correspond to the World3
+    variable definitions and would introduce a misleading calibration signal.
 
     Returns:
-        Dictionary with keys ``'al'``, ``'pal'``, ``'uil'``, ``'lfc'``,
-        each holding a pandas Series indexed by year.
+        Dictionary with key ``'al'``, holding a pandas Series indexed by year.
     """
     # ----- Arable land: ali.csv -----
     # Raw unit: 1000 ha per zone/country, summed to world total.
@@ -176,35 +164,8 @@ def load_agriculture_calibration() -> dict[str, pd.Series]:
     al_world = ali_df.groupby("Année")["Valeur"].sum() * ALI_TO_HA
     al_world.index.name = "year"
 
-    # ----- Potentially arable land: palt.csv -----
-    # Raw unit: ha per area (unit label "1000 ha" is incorrect — values are in ha).
-    # No conversion applied.  See docstring note [#1] for context.
-    PALT_TO_HA = 1.0  # values are in ha (despite "1000 ha" unit label)
-    palt_df = pd.read_csv(CALIB_DIR / "Agriculture" / "palt.csv")
-    pal_world = palt_df.groupby("Year")["Potentially_arable_lands"].sum() * PALT_TO_HA
-    pal_world.index.name = "year"
-
-    # ----- Urban-industrial land: uili.csv -----
-    # Raw unit: 1000 ha per zone/country, summed to world total.
-    # Conversion: multiply by 1 000 to obtain hectares (ha).
-    UILI_TO_HA = 1_000.0  # 1000 ha → ha
-    uili_df = pd.read_csv(CALIB_DIR / "Agriculture" / "uili.csv")
-    uil_world = uili_df.groupby("Année")["Valeur"].sum() * UILI_TO_HA
-    uil_world.index.name = "year"
-
-    # ----- Land fraction harvested (proxy for lfc): lfh_61_21.csv -----
-    # Raw unit: dimensionless fraction (0–1) per area/country.
-    # World-average computed as unweighted mean across all areas.
-    # No unit conversion required.
-    lfh_df = pd.read_csv(CALIB_DIR / "Agriculture" / "lfh_61_21.csv")
-    lfc_world = lfh_df.groupby("Year")["Land_fraction_harvested"].mean()
-    lfc_world.index.name = "year"
-
     return {
         "al": al_world,
-        "pal": pal_world,
-        "uil": uil_world,
-        "lfc": lfc_world,
     }
 
 
@@ -266,7 +227,6 @@ def load_resource_calibration() -> dict[str, pd.Series]:
     +=============================+===========================================================+==================+
     | Coal/coal per capita.csv    | World coal consumption per capita (Entity == "World")     | t / person       |
     | Oil/Oil per capita.csv      | World oil consumption per capita (Entity == "World")      | t / person       |
-    | Oil/Oil proved reserves.csv | World oil proved reserves (Entity == "World")             | tonnes           |
     | Population/POP_WORLD…csv    | World population (p1+p2+p3+p4), for energy total          | persons          |
     +-----------------------------+-----------------------------------------------------------+------------------+
 
@@ -285,18 +245,16 @@ def load_resource_calibration() -> dict[str, pd.Series]:
         coal_energy (EJ/year) = total_coal (t/year) × 29.3 (GJ/t) / 1e9 (GJ/EJ)
         oil_energy  (EJ/year) = total_oil  (t/year) × 41.868 (GJ/t) / 1e9 (GJ/EJ)
 
-    **Oil proved reserves fraction** (proxy for ``nrfr``):
-        Normalized to the 1980 level (first year in the dataset).  Note that proved
-        reserves **increase** over the historical period (exploration outpaced
-        consumption), so this series grows above 1.0 and does **not** decrease
-        monotonically like the model's ``nrfr``.  It is shown as an illustrative
-        proxy of observed reserves trends.
+    The ``nrfr`` (nonrenewable resource fraction remaining) variable is
+    intentionally excluded: the available oil proved reserves data do **not**
+    correspond to the World3 ``nrfr`` variable because proved reserves
+    **increased** over the historical period (exploration outpaced consumption),
+    opposite to the model's monotonically decreasing ``nrfr``.
 
     Returns:
         Dictionary with keys:
         - ``'coal_energy_EJ'``: world coal final energy consumption (EJ/year)
         - ``'oil_energy_EJ'``: world oil final energy consumption (EJ/year)
-        - ``'oil_reserves_fraction'``: oil proved reserves fraction (1980 = 1)
     """
     # ----- World population (for total energy calculation) -----
     pop_df = pd.read_csv(
@@ -346,24 +304,9 @@ def load_resource_calibration() -> dict[str, pd.Series]:
     )
     oil_energy_EJ.index.name = "year"
 
-    # ----- Oil proved reserves (fraction of 1980 level) -----
-    # Normalized to the first year available (1980) as a proxy for nrfr.
-    # Note: proved reserves increased through the 1980s–2010s (discovery >
-    # consumption), so this series grows above 1.0, unlike the model's nrfr.
-    oil_res_df = pd.read_csv(
-        CALIB_DIR / "Ressource" / "Oil" / "Oil proved reserves.csv"
-    )
-    oil_res = oil_res_df[oil_res_df["Entity"] == "World"].set_index("Year")[
-        "Oil proved reserves - t"
-    ]
-    oil_res.index = oil_res.index.astype(int)
-    oil_res.index.name = "year"
-    oil_res_fraction = oil_res / oil_res.iloc[0]  # normalize to 1980 level
-
     return {
         "coal_energy_EJ": coal_energy_EJ,
         "oil_energy_EJ": oil_energy_EJ,
-        "oil_reserves_fraction": oil_res_fraction,
     }
 
 
@@ -430,6 +373,95 @@ def load_capital_calibration() -> pd.DataFrame:
     # Convert "YR1997" → 1997
     world.index = pd.Index([int(yr[2:]) for yr in world.index], name="year")
     return world
+
+
+# ============================================================
+# PER-SERIES LOADERS (year-indexed pd.Series, for the calibration registry)
+# ============================================================
+
+#: Map a World3 model variable name to its column in POP_WORLD_1960_2020.csv
+#: (``total_fertility_rate`` is renamed to ``tf`` by load_population_calibration).
+_POP_COLMAP = {
+    "le": "life_expectancy", "tf": "tf",
+    "cbr": "crude_birth_rate", "cdr": "crude_death_rate", "b": "nb_births",
+    "p1": "p1", "p2": "p2", "p3": "p3", "p4": "p4",
+    "d1": "d1", "d2": "d2", "d3": "d3", "d4": "d4",
+}
+
+
+def load_pop_series(model_var: str) -> pd.Series:
+    """Year-indexed population data series for one World3 model variable.
+
+    ``model_var='pop'`` returns total population (p1+p2+p3+p4); every other
+    name maps to the matching CSV column (cohorts p1-p4, deaths d1-d4, crude
+    birth/death rates, total fertility, births).
+    """
+    df = load_population_calibration()
+    if model_var == "pop":
+        s = df["p1"] + df["p2"] + df["p3"] + df["p4"]
+    else:
+        s = df[_POP_COLMAP[model_var]]
+    s = s.astype(float)
+    s.index = df.index.astype(int)
+    s.name = model_var
+    return s
+
+
+def load_arable_land() -> pd.Series:
+    """World arable land (ha), from ali.csv (x1000), year-indexed."""
+    s = load_agriculture_calibration()["al"].astype(float)
+    s.index = s.index.astype(int)
+    s.name = "al"
+    return s
+
+
+def load_potential_arable() -> pd.Series:
+    """World potentially-arable land (palt.csv, English headers), year-indexed.
+
+    No x1000 conversion (the '1000 ha' label is inconsistent with the already
+    large values); compared as a *trend*, so only the shape matters.
+    """
+    df = pd.read_csv(CALIB_DIR / "Agriculture" / "palt.csv")
+    s = df.groupby("Year")["Potentially_arable_lands"].sum().astype(float)
+    s.index = s.index.astype(int)
+    s.name = "pal"
+    return s
+
+
+def load_land_fertility() -> pd.Series:
+    """World land fertility (lferti.csv), country MEAN (intensive kg/ha), trend."""
+    df = pd.read_csv(CALIB_DIR / "Agriculture" / "lferti.csv")
+    s = df.groupby("Année")["lferti"].mean().astype(float)
+    s.index = s.index.astype(int)
+    s.name = "lfert"
+    return s
+
+
+def load_urban_industrial_land() -> pd.Series:
+    """World urban-industrial land (uili.csv, x1000->ha). Plot-only (2020-21)."""
+    df = pd.read_csv(CALIB_DIR / "Agriculture" / "uili.csv")
+    s = (df.groupby("Année")["Valeur"].sum() * 1000.0).astype(float)
+    s.index = s.index.astype(int)
+    s.name = "uil"
+    return s
+
+
+def load_capital_series(column: str) -> pd.Series:
+    """Year-indexed world capital data column (ici, sci, gdp, lf, iopc_proxy)."""
+    df = load_capital_calibration()
+    s = df[column].astype(float)
+    s.index = df.index.astype(int)
+    s.name = column
+    return s
+
+
+def load_pollution_ppolx(ppol70: float = 1.36e8) -> pd.Series:
+    """World persistent-pollution index ``ppolx = ppol / ppol70``, year-indexed."""
+    df = load_pollution_calibration()
+    s = df["ppol"].astype(float) / ppol70
+    s.index = df.index.astype(int)
+    s.name = "ppolx"
+    return s
 
 
 # ============================================================
@@ -632,48 +664,37 @@ def plot_agriculture_sector(
     output_dir: str,
     cal_results: dict | None = None,
 ) -> None:
-    """Plot Agriculture sector comparison (one figure, 2×2 subplots).
+    """Plot Agriculture sector comparison (one figure, single subplot).
+
+    Only ``al`` (arable land) is plotted against calibration data, as it
+    directly corresponds to a World3 variable.  Variables ``pal``,
+    ``uil``, and ``lfc`` are excluded because the available data sources
+    do not exactly match the World3 variable definitions.
 
     Conversion factors applied to calibration data:
     - ``al`` : calibration in 1000 ha → model in ha (× 1 000)
-    - ``uil``: calibration in 1000 ha → model in ha (× 1 000)
-    - ``pal`` : calibration in ha (despite "1000 ha" label) → model in ha
-      (no multiplication); see :func:`load_agriculture_calibration` for details.
-    - ``lfc`` : calibration is land fraction *harvested* (proxy for land
-      fraction *cultivated*); both are dimensionless — no conversion required
-      but denominators differ (see note below).
-
-    Note on ``lfc`` vs ``lfh``:
-        The World3 ``lfc = al / palt`` is arable land divided by the World3
-        constant ``palt = 3.2 × 10⁹ ha`` (total potentially arable land).
-        The calibration ``lfh`` is the fraction of arable land actually
-        harvested.  The two are related but not identical; the model ``lfc``
-        is the fraction of *potentially* arable land that has been brought
-        under cultivation, while ``lfh`` is the fraction of *already arable*
-        land that is harvested each year.
 
     Args:
         sim_results: Dictionary of BAU simulation results.
         calib: Dictionary returned by :func:`load_agriculture_calibration`.
         output_dir: Directory where the figure is saved.
         cal_results: Optional dictionary of calibrated simulation results.
-            When provided, a green dashed "Calibrated" line is drawn on each
-            subplot.
+            When provided, a green dashed "Calibrated" line is drawn alongside
+            the BAU (blue solid) and data (red dots) traces.
     """
     sim_time = np.array(sim_results["time"])
     _show_cal = cal_results is not None
     title_suffix = " vs Calibrated" if _show_cal else ""
 
-    fig, axes = subplots(2, 2, figsize=(12, 9))
+    fig, ax = subplots(1, 1, figsize=(7, 5))
     fig.suptitle(
         f"Agriculture Sector – World3 BAU{title_suffix} vs Calibration Data",
         fontsize=13,
         fontweight="bold",
     )
 
-    # ---------- Arable land (al) ----------
+    # ---------- Arable land (al) — calibration target ----------
     # Conversion: calibration raw values in 1000 ha, multiplied by 1 000 → ha.
-    ax = axes[0, 0]
     al_model = _sim_interp(sim_results, "al", sim_time)
     cal_al = calib["al"]
     cal_years_al = _calib_years(cal_al, sim_time)
@@ -686,83 +707,7 @@ def plot_agriculture_sector(
             "o", label="Calibration (ali.csv × 1 000)", color="tomato", ms=3)
     ax.set_xlabel("Year")
     ax.set_ylabel("Arable land (Gha)")
-    ax.set_title("Arable land (al)\n[Model: ha | Calib: 1000 ha × 1000 = ha]")
-    ax.legend(fontsize=8)
-    ax.set_xlim(1961, 2021)
-
-    # ---------- Potentially arable land (pal) ----------
-    # Note: calibration values are in ha (unit label "1000 ha" is incorrect).
-    ax = axes[0, 1]
-    pal_model = _sim_interp(sim_results, "pal", sim_time)
-    cal_pal = calib["pal"]
-    cal_years_pal = _calib_years(cal_pal, sim_time)
-    _t, _v = _clip(sim_time, pal_model / 1e9, 1961, 2021)
-    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
-    if _show_cal:
-        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "pal", sim_time) / 1e9, 1961, 2021)
-        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
-    ax.plot(cal_years_pal, cal_pal.reindex(cal_years_pal).values / 1e9,
-            "o", label="Calibration (palt.csv, ha)", color="tomato", ms=3)
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Potentially arable land (Gha)")
-    ax.set_title(
-        "Potentially arable land (pal)\n"
-        "[Model: undeveloped PAL | Calib: broader FAO definition]"
-    )
-    ax.legend(fontsize=8)
-    ax.set_xlim(1961, 2021)
-
-    # ---------- Urban-industrial land (uil) ----------
-    # Conversion: calibration raw values in 1000 ha, multiplied by 1 000 → ha.
-    # Note: calibration data only covers 2020–2021.
-    # xlim restricted to the calibration period so the 2020-2021 data points
-    # are visible at the same y-scale as the model trajectory.
-    ax = axes[1, 0]
-    uil_model = _sim_interp(sim_results, "uil", sim_time)
-    cal_uil = calib["uil"]
-    cal_years_uil = np.array(cal_uil.index.astype(int))
-    _t, _v = _clip(sim_time, uil_model / 1e6, 1960, 2030)
-    ax.plot(_t, _v, label="World3 BAU", color="steelblue")
-    if _show_cal:
-        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "uil", sim_time) / 1e6, 1960, 2030)
-        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated")
-    ax.plot(
-        cal_years_uil, cal_uil.values / 1e6,
-        "o", label="Calibration (uili.csv × 1 000)", color="tomato", ms=5,
-    )
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Urban-industrial land (million ha)")
-    ax.set_title(
-        "Urban-industrial land (uil)\n[Model: ha | Calib: 1000 ha × 1000 = ha]"
-    )
-    ax.legend(fontsize=8)
-    # Narrow x-range so both model trajectory and the two calibration points
-    # (2020–2021) fall within the same visible y-window.
-    ax.set_xlim(1960, 2030)
-
-    # ---------- Land fraction cultivated / harvested (lfc) ----------
-    # No unit conversion; both are dimensionless fractions.
-    # Denominators differ: model uses palt = 3.2e9 ha, calibration uses al.
-    ax = axes[1, 1]
-    lfc_model = _sim_interp(sim_results, "lfc", sim_time)
-    cal_lfc = calib["lfc"]
-    cal_years_lfc = _calib_years(cal_lfc, sim_time)
-    _t, _v = _clip(sim_time, lfc_model, 1961, 2021)
-    ax.plot(_t, _v, label="World3 BAU (lfc = al/palt)", color="steelblue")
-    if _show_cal:
-        _t2, _v2 = _clip(sim_time, _sim_interp(cal_results, "lfc", sim_time), 1961, 2021)
-        ax.plot(_t2, _v2, color="mediumseagreen", linestyle="--", linewidth=1.5,
-                label="Calibrated (lfc = al/palt)")
-    ax.plot(
-        cal_years_lfc, cal_lfc.reindex(cal_years_lfc).values,
-        "o", label="Calibration (lfh = harvested/arable)", color="tomato", ms=3,
-    )
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Fraction (dimensionless)")
-    ax.set_title(
-        "Land fraction cultivated/harvested (lfc)\n"
-        "[Model: al/palt | Calib: harvested/arable — different denominators]"
-    )
+    ax.set_title("Arable land (al)")
     ax.legend(fontsize=8)
     ax.set_xlim(1961, 2021)
 
@@ -900,15 +845,16 @@ def plot_resource_sector(
     output_dir: str,
     cal_results: dict | None = None,
 ) -> None:
-    """Plot Resource sector comparison (one figure, 2×2 subplots).
+    """Plot Resource sector comparison (one figure, 1×3 subplots).
+
+    The ``nrfr`` (nonrenewable resource fraction remaining) variable is
+    excluded from calibration comparison: the available oil proved reserves
+    data do **not** correspond to the World3 ``nrfr`` variable because proved
+    reserves **increased** over the historical period (exploration outpaced
+    consumption), opposite to the model's monotonically decreasing ``nrfr``.
 
     Unit notes:
 
-    - **``nrfr``** (model, dimensionless) vs oil proved reserves fraction
-      (calibration, dimensionless, normalized to 1980 level).  No conversion
-      required, but the calibration covers oil only and proved reserves
-      **increase** over the historical period (exploration outpaced consumption),
-      so the two series have opposite trends.
     - **Total fossil energy (EJ/year)** vs model ``nrur`` (resource usage rate,
       World3 resource units/year).  Shown on dual y-axes because units differ.
       Calibration energy derived as::
@@ -923,56 +869,25 @@ def plot_resource_sector(
         output_dir: Directory where the figure is saved.
         cal_results: Optional dictionary of calibrated simulation results.
             When provided, a green dashed "Calibrated" line is drawn on the
-            ``nrfr`` and ``nrur`` subplots (the coal/oil energy subplots show
+            ``nrur`` subplot (the coal/oil energy subplots show
             calibration data only and are unaffected).
     """
     sim_time = np.array(sim_results["time"])
     _show_cal = cal_results is not None
     title_suffix = " vs Calibrated" if _show_cal else ""
 
-    fig, axes = subplots(2, 2, figsize=(12, 9))
+    fig, axes = subplots(1, 3, figsize=(18, 5))
     fig.suptitle(
         f"Resource Sector – World3 BAU{title_suffix} vs Calibration Data",
         fontsize=13,
         fontweight="bold",
     )
 
-    # ---------- nrfr vs oil proved reserves fraction ----------
-    # Model: fraction of initial resources remaining (nrfr = nr / nri).
-    # Calibration: fraction of 1980 oil proved reserves.
-    # Both are dimensionless; no conversion required.
-    # y-axis auto-scaled to show both series (oil fraction grows above 1.0).
-    ax = axes[0, 0]
-    nrfr_model = _sim_interp(sim_results, "nrfr", sim_time)
-    oil_frac = calib["oil_reserves_fraction"]
-    cal_years_oil = np.array(oil_frac.index.astype(int))
-    _t, _v = _clip(sim_time, nrfr_model, 1980, 2020)
-    ax.plot(_t, _v, label="World3 BAU (nrfr)", color="steelblue")
-    if _show_cal:
-        nrfr_cal = _sim_interp(cal_results, "nrfr", sim_time)
-        _t2, _v2 = _clip(sim_time, nrfr_cal, 1980, 2020)
-        ax.plot(_t2, _v2,
-                color="mediumseagreen", linestyle="--", linewidth=1.5, label="Calibrated (nrfr)")
-    ax.plot(
-        cal_years_oil, oil_frac.values,
-        "o", label="Oil reserves / 1980 level (↑ exploration > consumption)",
-        color="tomato", ms=3,
-    )
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Fraction (dimensionless)")
-    ax.set_title(
-        "Resource fraction remaining (nrfr)\n"
-        "[Model: all NR resources ↓ | Calib: oil proved reserves ↑]"
-    )
-    ax.legend(fontsize=7)
-    ax.set_xlim(1980, 2020)
-    # No fixed ylim — let auto-scale show the full range of both series.
-
     # ---------- nrur (model) vs total fossil energy (calibration) ----------
     # nrur: model nonrenewable resource usage rate (World3 resource units/year).
     # total_energy: sum of coal+oil final energy consumption (EJ/year).
     # Dual y-axes because units differ.
-    ax = axes[0, 1]
+    ax = axes[0]
     nrur_model = _sim_interp(sim_results, "nrur", sim_time)
     coal_ej = calib["coal_energy_EJ"]
     oil_ej = calib["oil_energy_EJ"]
@@ -1007,7 +922,7 @@ def plot_resource_sector(
     ax.legend(lines1 + lines2, labels1 + labels2, fontsize=7)
 
     # ---------- Coal final energy (EJ/year) ----------
-    ax = axes[1, 0]
+    ax = axes[1]
     cal_years_coal = np.array(coal_ej.index.astype(int))
     ax.plot(cal_years_coal, coal_ej.values, "o-",
             label="Coal final energy (calibration)", color="saddlebrown", ms=3)
@@ -1020,7 +935,7 @@ def plot_resource_sector(
     ax.legend(fontsize=8)
 
     # ---------- Oil final energy (EJ/year) ----------
-    ax = axes[1, 1]
+    ax = axes[2]
     cal_years_oil_ej = np.array(oil_ej.index.astype(int))
     ax.plot(cal_years_oil_ej, oil_ej.values, "o-",
             label="Oil final energy (calibration)", color="darkorange", ms=3)

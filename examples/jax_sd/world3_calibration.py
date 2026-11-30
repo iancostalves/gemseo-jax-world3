@@ -23,14 +23,55 @@
 
 The entire simulation and error-measure workflow is wrapped in a :class:`JAXChain`
 so that end-to-end gradients (w.r.t. constants) are computed automatically via
-JAX's forward-mode automatic differentiation.
+JAX automatic differentiation (GEMSEO-JAX default differentiation mode).
 
 Calibration targets
 -------------------
-* **Population** (1960–2020): ``pop`` (total, persons), ``le`` (life expectancy, years).
-  Source: ``calibration_data/Population/POP_WORLD_1960_2020.csv``.
-* **Arable land** (1961–2020): ``al`` (hectares).
-  Source: ``calibration_data/Agriculture/ali.csv``.
+Four of the five sectors are fitted simultaneously through the 22 series of
+:data:`CALIB_TARGETS` (equal weights, one mean-squared residual per series).
+Population and arable land share the model's units with the data and are
+compared directly; capital, pollution, potential-arable land and land fertility
+are in different units and are compared as *trends* (model and data both divided
+by their year-2000 value).
+
+* **Population** (1960-2020, 14 series): ``pop``, ``le``, the four age cohorts
+  ``p1``-``p4`` and their death rates ``d1``-``d4``, ``cbr``, ``cdr``, ``tf``, ``b``.
+  Source: ``calibration_data/Population/``.
+* **Agriculture** (3 series): ``al`` (arable land, absolute), ``pal`` (potential
+  arable land) and ``lfert`` (land fertility), both as trends.
+  Source: ``calibration_data/Agriculture/``.
+* **Capital** (1997-2019, 4 series, trends): ``ic``, ``sc``, ``lf`` and ``iopc``
+  (against the GDP-per-worker proxy). Source: ``calibration_data/Capital/``.
+* **Pollution** (1970-2020, 1 series, trend): ``ppolx`` (persistent-pollution
+  index) against the CO2-derived ``ppol / ppol70``.
+  Source: ``calibration_data/Pollution/``.
+
+``uil`` (urban-industrial land) is plotted but not fitted (sparse data).
+
+Each series contributes its *mean* squared normalised residual, so the terms stay
+balanced regardless of how many data points each series provides.
+
+Non-target variables
+--------------------
+* **Nonrenewable resource fraction** (``nrfr``): intentionally **excluded** from
+  the calibration objective.  Since the mid-1970s, continued exploration has
+  outpaced consumption: world oil proved reserves grew from ~9.3 × 10¹⁰ t in
+  1980 to ~2.4 × 10¹¹ t in 2020 (a factor of ~2.5×), opposite to the
+  monotonically decreasing ``nrfr`` predicted by the World3 model.  Fitting the
+  model's ``nrfr`` to this data would artificially inflate the optimizer's
+  resource-depletion parameters.  Instead, the initial nonrenewable resource
+  stock ``nri`` is **fixed** (not optimized) to a value derived from the latest
+  proved reserves data (see :func:`load_nr_initial_from_data`).
+  The resource sector is still **shown in plots** for visual comparison; only
+  the calibration *objective* excludes it.
+
+Initial nonrenewable resource stock
+------------------------------------
+``nri`` (the constant that sets ``nr(t=1900) = nri``) is fixed by
+:func:`load_nr_initial_from_data` and **removed from the optimizer**.  The
+function scales the nominal World3 value (1 × 10¹²) by the ratio of world
+proved oil reserves in the latest available year (2020) to the 1980 reference
+level, producing an updated estimate consistent with modern resource databases.
 
 Normalization
 -------------
@@ -45,7 +86,9 @@ Design variables
 All 55 World3 constants, grouped as a single 1-D GEMSEO design variable
 ``constants``.  Bounds are set to ``[0.5 × nominal, 2 × nominal]`` for most
 parameters; fraction-type constants (which must remain in ``(0, 1)``) are
-further clipped to ``[0.01, 0.99]``.
+further clipped to ``[0.01, 0.99]``.  The ``nri`` constant is **fixed** (both
+bounds equal to :func:`load_nr_initial_from_data`); the optimizer leaves it
+unchanged.
 
 Output plots
 ------------
@@ -68,6 +111,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -90,6 +134,7 @@ from jax.numpy import atleast_2d
 from jax.numpy import concatenate
 from jax.numpy import empty
 from jax.numpy import sum as jnp_sum
+from jax.numpy import mean as jnp_mean
 from jax.numpy import square
 
 from gemseo_jax.auto_jax_discipline import AutoJAXDiscipline
@@ -111,6 +156,7 @@ if _EXAMPLES_JAX_SD not in sys.path:
     sys.path.insert(0, _EXAMPLES_JAX_SD)
 
 import calibration_comparison as _cc  # noqa: E402  (import after sys.path update)
+import _optim_utils as _ou  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -123,8 +169,19 @@ _CALIB_DIR = _REPO_ROOT / "calibration_data"
 # Ordered list of all World3 constant names (defines the constants vector)
 # ---------------------------------------------------------------------------
 
+#: Constants that must NOT be calibrated: technology policy-year switches and the
+#: erosion-protection factor of the standard World3-03 scenarios.  None of them
+#: exists in the model version used for the paper (the filter is then a no-op);
+#: they are listed so that a model extended with such switches keeps them out of
+#: the historical-fit design space.
+_NON_CALIBRATED: set[str] = {
+    "nruf_pyear", "lyf_pyear", "ppgf_pyear", "lpf", "lpf_pyear",
+}
+
 #: Ordered list of constant names; the optimisation vector uses this ordering.
-CONSTANT_NAMES: list[str] = list(world3_constants.keys())
+CONSTANT_NAMES: list[str] = [
+    k for k in world3_constants.keys() if k not in _NON_CALIBRATED
+]
 
 # ---------------------------------------------------------------------------
 # Reference year for error normalization
@@ -156,6 +213,59 @@ _CONSTANT_TO_STATE: dict[str, str] = {
     "p4i": "p4",
     "nri": "nr",
 }
+
+# ---------------------------------------------------------------------------
+# Calibration target registry
+# ---------------------------------------------------------------------------
+
+
+class CalibTarget(NamedTuple):
+    """One calibration target: a model output compared against a data series."""
+    name: str                     # unique key (also the discipline output suffix)
+    model_var: str                # World3 results-dict key to read (state or output)
+    loader: Callable[[], pd.Series]   # returns a year-indexed data Series
+    comparison: str = "absolute"  # "absolute" | "trend"
+    weight: float = 1.0           # multiplies this target's mean-squared residual
+    ref_year: int = 2000          # normalization / trend reference year
+
+
+#: Targets included in the calibration objective (equal weight by default).
+#: Population and arable land share the model's units (absolute); capital,
+#: pollution, potential-arable land and land fertility are in different units
+#: and are matched as normalized trends.  ``uil`` is plot-only (sparse data).
+CALIB_TARGETS: list[CalibTarget] = [
+    # Population (absolute, same units as the model)
+    CalibTarget("pop", "pop", lambda: _cc.load_pop_series("pop")),
+    CalibTarget("le",  "le",  lambda: _cc.load_pop_series("le")),
+    CalibTarget("p1",  "p1",  lambda: _cc.load_pop_series("p1")),
+    CalibTarget("p2",  "p2",  lambda: _cc.load_pop_series("p2")),
+    CalibTarget("p3",  "p3",  lambda: _cc.load_pop_series("p3")),
+    CalibTarget("p4",  "p4",  lambda: _cc.load_pop_series("p4")),
+    CalibTarget("d1",  "d1",  lambda: _cc.load_pop_series("d1")),
+    CalibTarget("d2",  "d2",  lambda: _cc.load_pop_series("d2")),
+    CalibTarget("d3",  "d3",  lambda: _cc.load_pop_series("d3")),
+    CalibTarget("d4",  "d4",  lambda: _cc.load_pop_series("d4")),
+    CalibTarget("cbr", "cbr", lambda: _cc.load_pop_series("cbr")),
+    CalibTarget("cdr", "cdr", lambda: _cc.load_pop_series("cdr")),
+    CalibTarget("tf",  "tf",  lambda: _cc.load_pop_series("tf")),
+    CalibTarget("b",   "b",   lambda: _cc.load_pop_series("b")),
+    # Agriculture
+    CalibTarget("al",    "al",    lambda: _cc.load_arable_land()),
+    CalibTarget("pal",   "pal",   lambda: _cc.load_potential_arable(), "trend"),
+    CalibTarget("lfert", "lfert", lambda: _cc.load_land_fertility(),   "trend"),
+    # Capital (different units -> trend)
+    CalibTarget("ic",   "ic",   lambda: _cc.load_capital_series("ici"),        "trend"),
+    CalibTarget("sc",   "sc",   lambda: _cc.load_capital_series("sci"),        "trend"),
+    CalibTarget("lf",   "lf",   lambda: _cc.load_capital_series("lf"),         "trend"),
+    CalibTarget("iopc", "iopc", lambda: _cc.load_capital_series("iopc_proxy"), "trend"),
+    # Pollution (trend)
+    CalibTarget("ppolx", "ppolx", lambda: _cc.load_pollution_ppolx(), "trend"),
+]
+
+#: Targets plotted for context but excluded from the objective (sparse data).
+PLOT_ONLY_TARGETS: list[CalibTarget] = [
+    CalibTarget("uil", "uil", lambda: _cc.load_urban_industrial_land(), "trend"),
+]
 
 # ---------------------------------------------------------------------------
 # Calibration data loading
@@ -194,47 +304,118 @@ def load_agriculture_calibration() -> pd.Series:
     al_world.index.name = "year"
     return al_world
 
+def load_nr_initial_from_data() -> float:
+    """Estimate the initial nonrenewable resource stock (``nri``) from proved reserves.
 
-# ---------------------------------------------------------------------------
-# Calibration-error function (pure JAX – suitable for AutoJAXDiscipline)
-# ---------------------------------------------------------------------------
+    The nominal World3 value ``nri = 1 × 10¹²`` resource units was calibrated
+    for year 1900 (Meadows et al., 1972/1974) and represents an estimate of all
+    non-renewable resources available at that time.  Since then, continued
+    exploration has increased proved reserves substantially.  This function
+    derives an updated ``nri`` that reflects modern data.
 
+    **Method** — oil proved reserves as a proxy for all NRR:
 
-def compute_calibration_error(
-    pop_calib_sim,
-    le_calib_sim,
-    al_calib_sim,
-    calib_pop,
-    calib_le,
-    calib_al,
-    ref_pop,
-    ref_le,
-    ref_al,
-):
-    """Compute the normalised calibration error (sum of squared relative errors).
+    * Oil proved reserves are the only non-renewable resource with a complete
+      time series starting in 1980 (the earliest year in the dataset).  Coal
+      reserves data is available only for 2020, so a time-series ratio cannot
+      be computed for coal.
+    * The function scales the nominal ``nri`` by the ratio of world oil proved
+      reserves in the *latest available year* (2020) to the 1980 reference
+      level (the earliest year in the dataset, close to the original World3
+      calibration period):
 
-    Each variable is normalised by its calibration-data value at a reference
-    year so that variables with different orders of magnitude contribute equally.
+      .. math::
 
-    Args:
-        pop_calib_sim: Simulated total population at calibration years.
-        le_calib_sim: Simulated life expectancy at calibration years.
-        al_calib_sim: Simulated arable land at calibration years.
-        calib_pop: Calibration population array (static).
-        calib_le: Calibration life-expectancy array (static).
-        calib_al: Calibration arable-land array (static).
-        ref_pop: Reference population value for normalisation (static).
-        ref_le: Reference life-expectancy value for normalisation (static).
-        ref_al: Reference arable-land value for normalisation (static).
+         \\text{nri\\_from\\_data} = \\text{nri\\_nominal}
+         \\times \\frac{\\text{oil\\_reserves}_{\\text{latest}}}{
+                        \\text{oil\\_reserves}_{1980}}
+
+    * Using 1980 as the baseline is motivated by its proximity to the original
+      World3 calibration studies and by it being the first year for which
+      global oil reserve statistics are available.
+
+    **Rationale for fixing** ``nri``:
+
+    World proved oil reserves grew from ~9.3 × 10¹⁰ t in 1980 to
+    ~2.4 × 10¹¹ t in 2020 (factor ≈ 2.5×) because exploration outpaced
+    consumption.  This trend contradicts the model's monotonically decreasing
+    ``nrfr = nr / nri``.  Letting the optimizer freely vary ``nri`` would
+    therefore drive it toward physically meaningless values that simply make
+    ``nrfr`` decrease slowly enough to fit the data.  Fixing ``nri`` to the
+    latest data-derived estimate removes this degree of freedom and keeps the
+    model's resource dynamics consistent with observed reserves.
 
     Returns:
-        Scalar total normalised calibration error.
+        float: Updated ``nri`` value in World3 resource units.
+
+    Raises:
+        FileNotFoundError: If the oil proved reserves CSV is not found.
+        ValueError: If no ``'World'`` entity is present in the data.
     """
-    pop_err = (pop_calib_sim - calib_pop) / ref_pop
-    le_err = (le_calib_sim - calib_le) / ref_le
-    al_err = (al_calib_sim - calib_al) / ref_al
-    calibration_error = jnp_sum(square(pop_err)) + jnp_sum(square(le_err)) + jnp_sum(square(al_err))
-    return calibration_error
+    oil_res_path = _CALIB_DIR / "Ressource" / "Oil" / "Oil proved reserves.csv"
+    oil_df = pd.read_csv(oil_res_path)
+    world_mask = oil_df["Entity"] == "World"
+    if not world_mask.any():
+        raise ValueError(
+            f"No 'World' entity found in {oil_res_path}. "
+            "Cannot compute NRI from data."
+        )
+    oil_res = oil_df[world_mask].set_index("Year")["Oil proved reserves - t"]
+    oil_res.index = oil_res.index.astype(int)
+    oil_res = oil_res.sort_index()
+
+    ref_year = int(oil_res.index.min())   # first year of data (1980)
+    ref_val = float(oil_res.iloc[0])      # proved reserves at ref_year
+    latest_val = float(oil_res.iloc[-1])  # proved reserves at latest year
+
+    nri_nominal = float(world3_constants["nri"])  # 1e12 resource units
+    scaling = latest_val / ref_val
+    return nri_nominal * scaling
+
+
+
+
+def build_error_discipline(targets, data_arrays, refs, data_norms, idx_refs,
+                           weights, lengths):
+    """Build a JAXDiscipline mapping per-target sims -> scalar ``calibration_error``.
+
+    Each target contributes its *mean* squared normalised residual (so the
+    per-target weights, not the point counts, set the balance):
+
+    * **absolute** targets (same units as the model): ``mean(((sim-data)/ref)^2)``;
+    * **trend** targets (different units): ``mean((sim/sim[idx_ref] - data_norm)^2)``.
+
+    Static data (arrays, refs, indices, weights) is captured by closure; the
+    dynamic inputs are the ``<name>_calib_sim`` series produced by
+    :class:`CalibrationSimDiscipline`, connected by name through the JAXChain.
+    The resource sector stays excluded (its ``nri`` is fixed from data).
+    """
+    abs_t = [t for t in targets if t.comparison == "absolute"]
+    trd_t = [t for t in targets if t.comparison == "trend"]
+
+    def _error(input_data):
+        total = array(0.0)
+        for t in abs_t:
+            sim = input_data[f"{t.name}_calib_sim"]
+            err = (sim - data_arrays[t.name]) / refs[t.name]
+            total = total + weights[t.name] * jnp_mean(square(err))
+        for t in trd_t:
+            sim = input_data[f"{t.name}_calib_sim"]
+            sim_norm = sim / sim[idx_refs[t.name]]
+            err = sim_norm - data_norms[t.name]
+            total = total + weights[t.name] * jnp_mean(square(err))
+        return {"calibration_error": total}
+
+    default_inputs = {
+        f"{t.name}_calib_sim": array(np.zeros(lengths[t.name], dtype=float))
+        for t in targets
+    }
+    return JAXDiscipline(
+        function=_error,
+        input_names=[f"{t.name}_calib_sim" for t in targets],
+        output_names=["calibration_error"],
+        default_inputs=default_inputs,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -269,20 +450,20 @@ class CalibrationSimDiscipline(JAXDiscipline):
         time_initial: float,
         time_final: float,
         time_step: float,
-        calib_years_pop: np.ndarray,
-        calib_years_le: np.ndarray,
-        calib_years_al: np.ndarray,
+        targets: list,
+        calib_years_map: dict,
     ):
         """Initialise the discipline.
 
         Args:
             time_initial: Simulation start year (e.g. 1900).
             time_final: Simulation end year (e.g. 2100).
-            time_step: Integration time step in years (e.g. 1.0).
-            calib_years_pop: Integer years for population calibration comparison.
-            calib_years_le: Integer years for life-expectancy calibration comparison.
-            calib_years_al: Integer years for arable-land calibration comparison.
+            time_step: Integration time step in years (e.g. 0.5).
+            targets: list of :class:`CalibTarget` to expose as outputs.
+            calib_years_map: ``{target.name: np.ndarray of int years}`` giving the
+                comparison years for each target.
         """
+        self._targets = list(targets)
         # ------------------------------------------------------------------
         # Build the World3 model with *tables only* as static inputs.
         # Constants are intentionally left out of static_inputs so that JAX
@@ -311,11 +492,12 @@ class CalibrationSimDiscipline(JAXDiscipline):
         self._time_step_val = float(time_step_actual)
         self._exo_array = empty((len(time_array), 1))  # BAU: no exogenous inputs
 
-        # Pre-compute simulation indices for calibration years
+        # Pre-compute simulation indices for each target's calibration years
         sim_years = np.round(np.array(time_array)).astype(int)
-        self._idx_pop = self._years_to_indices(sim_years, calib_years_pop)
-        self._idx_le = self._years_to_indices(sim_years, calib_years_le)
-        self._idx_al = self._years_to_indices(sim_years, calib_years_al)
+        self._idx = {
+            t.name: self._years_to_indices(sim_years, calib_years_map[t.name])
+            for t in self._targets
+        }
 
         # ------------------------------------------------------------------
         # Nominal constant values (used as default inputs)
@@ -327,7 +509,7 @@ class CalibrationSimDiscipline(JAXDiscipline):
         super().__init__(
             function=self._simulate,
             input_names=["constants"],
-            output_names=["pop_calib_sim", "le_calib_sim", "al_calib_sim"],
+            output_names=[f"{t.name}_calib_sim" for t in self._targets],
             default_inputs={"constants": nominal_constants},
         )
 
@@ -378,6 +560,12 @@ class CalibrationSimDiscipline(JAXDiscipline):
             name: constants_vector[i]
             for i, name in enumerate(CONSTANT_NAMES)
         }
+        # The model also needs the non-calibrated policy-lever constants
+        # (technology policy years, erosion factor); supply them at their fixed
+        # nominal defaults so they take no part in the fit.
+        for name in _NON_CALIBRATED:
+            if name in world3_constants:
+                constants_dict[name] = world3_constants[name]
 
         initial_state_concat = self._compute_initial_state_concat(constants_dict)
 
@@ -432,21 +620,12 @@ class CalibrationSimDiscipline(JAXDiscipline):
         )
 
         # ------------------------------------------------------------------
-        # Extract outputs at calibration years.
+        # Extract each target's model variable at its calibration years.
+        # ``.reshape(-1)`` keeps Jacobians at (n_out, n_in), not (n_out, 1, n_in).
         # ------------------------------------------------------------------
-        pop_calib_sim = results["pop"][self._idx_pop]
-        le_calib_sim = results["le"][self._idx_le]
-        al_calib_sim = results["al"][self._idx_al]
-
-        # Ensure 1-D outputs so Jacobians have shape (n_out, n_in), not (n_out, 1, n_in).
-        pop_calib_sim = pop_calib_sim.reshape(-1)
-        le_calib_sim = le_calib_sim.reshape(-1)
-        al_calib_sim = al_calib_sim.reshape(-1)
-
         return {
-            "pop_calib_sim": pop_calib_sim,
-            "le_calib_sim": le_calib_sim,
-            "al_calib_sim": al_calib_sim,
+            f"{t.name}_calib_sim": results[t.model_var][self._idx[t.name]].reshape(-1)
+            for t in self._targets
         }
 
 
@@ -584,7 +763,10 @@ def run_calibrated_simulation(
             calibrated_initial_state[state_name] = calibrated_constants_dict[const_name]
 
     model = World3()
-    static_inputs = dict(calibrated_constants_dict)
+    # Start from all nominal constants (so non-calibrated policy levers are
+    # present at their defaults), then apply the calibrated values on top.
+    static_inputs = dict(world3_constants)
+    static_inputs.update(calibrated_constants_dict)
     static_inputs.update({f"{name}_table": obj for name, obj in world3_tables.items()})
     model.make_output_chain(static_inputs=static_inputs, plot_coupling_graph=False)
     return model.run_simulation(
@@ -626,9 +808,9 @@ def plot_calibration_results(
     Five figures are written to *output_dir*:
 
     * ``population_sector.pdf`` – pop, le, cbr, cdr, tf, b (2 × 3 subplots)
-    * ``agriculture_sector.pdf`` – al, pal, uil, lfc (2 × 2 subplots)
+    * ``agriculture_sector.pdf`` – al (1 subplot)
     * ``pollution_sector.pdf``  – ppolx, ppgio, ppgao, ppasr (2 × 2 subplots)
-    * ``resource_sector.pdf``   – nrfr, nrur, coal energy, oil energy (2 × 2 subplots)
+    * ``resource_sector.pdf``   – nrur+energy, coal, oil (1 × 3 subplots)
     * ``capital_sector.pdf``    – ic, sc, iopc, lf (2 × 2 subplots)
 
     The data loaders, interpolation helpers, and individual sector-plot
@@ -667,8 +849,59 @@ def plot_calibration_results(
 # ---------------------------------------------------------------------------
 
 
-def main() -> dict:
+def plot_per_target_calibration(bau_results, cal_results, output_dir):
+    """Plot every calibration target (and plot-only extras): BAU/calibrated/data.
+
+    Writes one ``<name>_calibration.pdf`` per target.  Trend targets are
+    normalized to their reference year so model and data are visually comparable.
+    """
+    import matplotlib.pyplot as plt
+    sim_time = np.asarray(bau_results["time"]).reshape(-1)
+    cal_time = np.asarray(cal_results["time"]).reshape(-1)
+    targets = list(CALIB_TARGETS) + list(PLOT_ONLY_TARGETS)
+    for t in targets:
+        try:
+            series = t.loader()
+            series.index = series.index.astype(int)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  skip {t.name}: {exc}")
+            continue
+        years = np.array(sorted(int(y) for y in series.index))
+        data = series.reindex(years).values.astype(float)
+        bau = np.asarray(_cc._sim_interp(bau_results, t.model_var, sim_time))
+        cal = np.asarray(_cc._sim_interp(cal_results, t.model_var, cal_time))
+        ylabel = f"{t.name} ({t.model_var})"
+        if t.comparison == "trend":
+            r = t.ref_year if t.ref_year in set(years) else int(years[len(years) // 2])
+            d_r = float(series.reindex([r]).values[0])
+            bau = bau / float(np.interp(r, sim_time, bau))
+            cal = cal / float(np.interp(r, cal_time, cal))
+            data = data / d_r
+            ylabel += f"  (norm. {r}=1)"
+        fig, ax = plt.subplots(figsize=(5.0, 3.2))
+        m = (sim_time >= years.min() - 1) & (sim_time <= years.max() + 1)
+        mc = (cal_time >= years.min() - 1) & (cal_time <= years.max() + 1)
+        ax.plot(sim_time[m], bau[m], color="steelblue", label="BAU")
+        ax.plot(cal_time[mc], cal[mc], "--", color="mediumseagreen", label="Calibrated")
+        ax.plot(years, data, "o", color="tomato", ms=3, label="Data")
+        ax.set_xlim(years.min(), years.max())
+        ax.set_xlabel("Year")
+        ax.set_ylabel(ylabel)
+        ax.set_title(f"{t.name}  [{t.comparison}]")
+        ax.legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(os.path.join(output_dir, f"{t.name}_calibration.pdf"))
+        plt.close(fig)
+    print(f"  Saved {len(targets)} per-target calibration figures.")
+
+
+def main(multistart: bool = True) -> dict:
     """Run the World3 constant calibration.
+
+    Args:
+        multistart: if True, optimise with GEMSEO MultiStart (15 LHS starts,
+            L-BFGS-B inner); if False, a single L-BFGS-B start from the World3
+            BAU (nominal) constants.
 
     Returns:
         Optimisation result dictionary from the GEMSEO scenario.
@@ -689,79 +922,75 @@ def main() -> dict:
     time_step = 1.0
 
     # -----------------------------------------------------------------------
-    # Load calibration data
+    # Build per-target data from the registry (CALIB_TARGETS).  Absolute
+    # targets keep a reference value; trend targets keep a normalised data
+    # series plus the index of the reference year.
     # -----------------------------------------------------------------------
-    pop_df = load_population_calibration()
-    al_series = load_agriculture_calibration()
-
-    # Common calibration years
-    sim_years_set = set(
-        range(int(time_initial), int(time_final) + 1)
-    )
-
-    pop_years = np.array(
-        sorted(y for y in pop_df.index if y in sim_years_set)
-    )
-    le_years = pop_years  # same source as pop
-    al_years = np.array(
-        sorted(y for y in al_series.index if y in sim_years_set)
-    )
-
-    calib_pop = np_array(pop_df.loc[pop_years, "pop"].values, dtype=float)
-    calib_le = np_array(pop_df.loc[le_years, "le"].values, dtype=float)
-    calib_al = np_array(al_series.reindex(al_years).values, dtype=float)
-
-    # Reference values: calibration data at NORM_YEAR (year 2000), which is the
-    # most recent year for which all three data sources have observations.
-    if NORM_YEAR not in pop_df.index:
-        raise ValueError(
-            f"NORM_YEAR={NORM_YEAR} is missing from the population calibration "
-            f"data (available: {pop_df.index.min()}–{pop_df.index.max()})."
-        )
-    if NORM_YEAR not in al_series.index:
-        raise ValueError(
-            f"NORM_YEAR={NORM_YEAR} is missing from the agriculture calibration "
-            f"data (available: {al_series.index.min()}–{al_series.index.max()})."
-        )
-    ref_pop = float(pop_df.loc[NORM_YEAR, "pop"])
-    ref_le = float(pop_df.loc[NORM_YEAR, "le"])
-    ref_al = float(al_series.loc[NORM_YEAR])
+    sim_years_set = set(range(int(time_initial), int(time_final) + 1))
+    calib_years_map = {}
+    data_arrays, refs, data_norms, idx_refs, weights, lengths = {}, {}, {}, {}, {}, {}
+    for t in CALIB_TARGETS:
+        series = t.loader()
+        series.index = series.index.astype(int)
+        years = np.array(sorted(int(y) for y in series.index if int(y) in sim_years_set))
+        if len(years) == 0:
+            raise ValueError(f"No calibration years in range for target '{t.name}'.")
+        if t.ref_year in set(int(y) for y in years):
+            ref_idx = int(np.where(years == t.ref_year)[0][0])
+        else:
+            ref_idx = len(years) // 2
+            print(f"WARNING: ref_year {t.ref_year} missing for '{t.name}'; "
+                  f"using {int(years[ref_idx])} instead.")
+        calib_years_map[t.name] = years
+        lengths[t.name] = len(years)
+        weights[t.name] = float(t.weight)
+        vals = series.reindex(years).values.astype(float)
+        if t.comparison == "absolute":
+            data_arrays[t.name] = array(vals)
+            refs[t.name] = float(vals[ref_idx])
+        else:  # trend
+            data_norms[t.name] = array(vals / vals[ref_idx])
+            idx_refs[t.name] = ref_idx
+    n_abs = sum(1 for t in CALIB_TARGETS if t.comparison == "absolute")
+    print(f"Calibration objective: {len(CALIB_TARGETS)} targets "
+          f"({n_abs} absolute, {len(CALIB_TARGETS) - n_abs} trend).")
 
     # -----------------------------------------------------------------------
-    # Build the two-discipline JAXChain:
-    #
-    #   CalibrationSimDiscipline   ──►  AutoJAXDiscipline(compute_calibration_error)
-    #   (constants) → (pop, le, al)   (pop, le, al) → (calibration_error)
+    # Two-discipline JAXChain: CalibrationSimDiscipline (constants -> per-target
+    # sims) -> build_error_discipline (per-target sims -> calibration_error).
     # -----------------------------------------------------------------------
-
-    # Discipline 1: World3 simulation with dynamic constants
     sim_disc = CalibrationSimDiscipline(
         time_initial=time_initial,
         time_final=time_final,
         time_step=time_step,
-        calib_years_pop=pop_years,
-        calib_years_le=le_years,
-        calib_years_al=al_years,
+        targets=CALIB_TARGETS,
+        calib_years_map=calib_years_map,
+    )
+    error_disc = build_error_discipline(
+        CALIB_TARGETS, data_arrays, refs, data_norms, idx_refs, weights, lengths
     )
 
-    # Discipline 2: normalised calibration error (pure JAX function)
-    error_disc = AutoJAXDiscipline(
-        compute_calibration_error,
-        static_args={
-            "calib_pop": array(calib_pop),
-            "calib_le": array(calib_le),
-            "calib_al": array(calib_al),
-            "ref_pop": ref_pop,
-            "ref_le": ref_le,
-            "ref_al": ref_al,
-        },
-        name="calibration_error",
-    )
-
-    # JAXChain wraps the full simulation + error workflow
     calibration_chain = JAXChain([sim_disc, error_disc])
     calibration_chain.add_differentiated_outputs(["calibration_error"])
     calibration_chain.compile_jit(pre_run=False)
+
+    # -----------------------------------------------------------------------
+    # Initial nonrenewable resource stock: fixed from data, not optimised.
+    #
+    # World proved oil reserves have grown ~2.5× from 1980 to 2020 (new
+    # discoveries outpacing consumption), contradicting the model's
+    # monotonically decreasing nrfr.  Letting the optimizer freely change
+    # nri would create a misleading calibration result.  Instead nri is
+    # fixed to a value derived from the latest proved reserves data via
+    # load_nr_initial_from_data(), which scales the nominal World3 estimate
+    # by the ratio of current (2020) to 1980 oil proved reserves.
+    # -----------------------------------------------------------------------
+    nri_from_data = load_nr_initial_from_data()
+    print(
+        f"NRI fixed from data: {nri_from_data:.4e} "
+        f"(nominal={world3_constants['nri']:.4e}, "
+        f"scaling={nri_from_data / world3_constants['nri']:.4f}×)"
+    )
 
     # -----------------------------------------------------------------------
     # Design space: all World3 constants as a single 1-D variable
@@ -776,7 +1005,14 @@ def main() -> dict:
         lower_bounds[i] = lb
         upper_bounds[i] = ub
 
-    # Debug: check for invalid bounds
+    # Fix nri to the data-derived value: set lb == ub == value so the
+    # optimizer cannot move it.  This enforces nr(t=1900) = nri_from_data.
+    _nri_idx = CONSTANT_NAMES.index("nri")
+    lower_bounds[_nri_idx] = nri_from_data
+    upper_bounds[_nri_idx] = nri_from_data
+    nominal_values[_nri_idx] = nri_from_data
+
+    # Sanity check: invalid bounds should not occur after the nri fix
     for i, name in enumerate(CONSTANT_NAMES):
         if lower_bounds[i] > upper_bounds[i]:
             print(f"WARNING: Invalid bounds for {name}: "
@@ -801,12 +1037,18 @@ def main() -> dict:
         formulation_name="MDF",
         design_space=design_space,
     )
-    scenario.execute(
-        algo_name="L-BFGS-B",
-        max_iter=1000,
-        xtol_rel=1e-4,
-        ftol_rel=1e-6,
-    )
+    _base_settings = {"xtol_rel": 1e-4, "ftol_rel": 1e-6}
+    if multistart:
+        # Multi-start: 15 LHS starts, each refined with L-BFGS-B; the
+        # lowest-residual solution is retained.  The spread of the converged
+        # solutions also reveals which parameters the data constrain.
+        print("Calibration variant: MultiStart (15 x L-BFGS-B).")
+        scenario.execute(**_ou.multistart_execute_kwargs(
+            "L-BFGS-B", base_settings=_base_settings))
+    else:
+        # Single L-BFGS-B start from the World3 BAU (nominal) constants.
+        print("Calibration variant: single L-BFGS-B from BAU constants.")
+        scenario.execute(algo_name="L-BFGS-B", max_iter=1000, **_base_settings)
 
     # -----------------------------------------------------------------------
     # Report results
@@ -839,6 +1081,7 @@ def main() -> dict:
         cal_results=cal_results,
         output_dir=out_dir,
     )
+    plot_per_target_calibration(bau_results, cal_results, out_dir)
 
     return {
         "calibrated_constants": opt_constants,
@@ -847,4 +1090,5 @@ def main() -> dict:
 
 
 if __name__ == "__main__":
-    result = main()
+    _variant = sys.argv[1] if len(sys.argv) > 1 else "multistart"
+    result = main(multistart=(_variant != "bau"))
